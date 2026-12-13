@@ -323,22 +323,47 @@ export const UkNationalBoundaryOverlay: React.FC<UkNationalBoundaryOverlayProps>
   onCeremonialCountiesStatusChangeRef.current = onCeremonialCountiesStatusChange;
 
   useEffect(() => {
-    fetchUkCountries().then(setCountries);
+    if (!countriesVisible || countries.length > 0) return;
+    let cancelled = false;
+    fetchUkCountries().then((data) => {
+      if (!cancelled) setCountries(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [countriesVisible, countries.length]);
+
+  useEffect(() => {
+    if (!regionsVisible || regions.length > 0) return;
+    let cancelled = false;
     fetchUkRegionsWithValidation().then((res) => {
+      if (cancelled) return;
       setRegions(res.regions);
       setRegionCounts({
         downloaded: res.downloadedCount,
         validated: res.validatedCount,
       });
     });
+    return () => {
+      cancelled = true;
+    };
+  }, [regionsVisible, regions.length]);
+
+  useEffect(() => {
+    if (!countiesVisible || ukCounties.length > 0) return;
+    let cancelled = false;
     fetchUkCountiesWithValidation().then((res) => {
+      if (cancelled) return;
       setUkCounties(res.counties);
       setCountyCounts({
         downloaded: res.downloadedCount,
         validated: res.validatedCount,
       });
     });
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [countiesVisible, ukCounties.length]);
 
   const filteredRegions = useMemo(() => {
     if (regionCountryFilter === 'all') return regions;

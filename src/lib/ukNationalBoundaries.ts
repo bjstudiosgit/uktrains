@@ -53,6 +53,10 @@ export async function fetchAndDecompressJson(url: string): Promise<unknown> {
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} fetching ${url}`);
   }
+  const contentType = res.headers.get('content-type') ?? '';
+  if (contentType.includes('text/html')) {
+    throw new Error(`Unexpected HTML response fetching ${url}`);
+  }
   const ab = await res.arrayBuffer();
   let uint8 = new Uint8Array(ab);
   let passes = 0;
@@ -65,6 +69,9 @@ export async function fetchAndDecompressJson(url: string): Promise<unknown> {
     uint8 = new Uint8Array(decompressedBuf);
   }
   const text = new TextDecoder().decode(uint8);
+  if (text.trimStart().startsWith('<')) {
+    throw new Error(`Unexpected non-JSON response fetching ${url}`);
+  }
   return JSON.parse(text);
 }
 

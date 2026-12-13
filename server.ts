@@ -1043,6 +1043,9 @@ async function start() {
       app.use('/data', express.static(dir, dataStaticOpts));
     }
   }
+  app.use('/data', (_req, res) => {
+    res.status(404).json({ error: 'Data bundle not found.' });
+  });
 
   let cachedNwTransport: {
     filePath: string;
