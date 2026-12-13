@@ -1,0 +1,121 @@
+{
+  "generatedAt": "2026-11-30T19:02:35.303Z",
+  "simulationMode": "scheduled_timetable_only",
+  "liveGpsConnected": false,
+  "sources": {
+    "tfgmGtfs": {
+      "publisher": "Transport for Greater Manchester (TfGM)",
+      "feedDate": "2026-11-28",
+      "timetableRange": "20240902..20320103",
+      "url": "https://odata.tfgm.com/opendata/downloads/TfGMgtfsnew.zip"
+    },
+    "nationalRailGtfs": {
+      "publisher": "National Rail",
+      "feedDate": "2026-11-19",
+      "timetableRange": "20260517..20271211",
+      "url": "https://storage.travelwhiz.app/generated-gtfs/gb-nationalrail.gtfs.zip"
+    }
+  },
+  "totals": {
+    "busStopsLoaded": 12277,
+    "busServicesLoaded": 601,
+    "tramStopsLoaded": 199,
+    "tramLinesLoaded": 7,
+    "railStationsLoaded": 92,
+    "railOperatorsLoaded": 6,
+    "outsideNorthWestBusStops": 1,
+    "outsideNorthWestRailStations": 0
+  },
+  "byCounty": {
+    "greater_manchester": {
+      "countyId": "greater_manchester",
+      "countyName": "Greater Manchester",
+      "busStops": 12276,
+      "busServices": 601,
+      "busRouteCorridors": 601,
+      "tramStops": 199,
+      "tramLines": 7,
+      "railStations": 92,
+      "railOperators": 6,
+      "railRouteCorridors": 6,
+      "hasTimetableSimulation": true,
+      "hasLiveGpsTracking": false,
+      "busStatus": "complete",
+      "railStatus": "complete",
+      "tramStatus": "complete",
+      "note": "Full TfGM Bee Network (12,276 bus stops, 7 Metrolink lines / 199 platforms) + 92 National Rail stations. Animated vehicles use scheduled timetables (not live GPS)."
+    },
+    "lancashire": {
+      "countyId": "lancashire",
+      "countyName": "Lancashire",
+      "busStops": 0,
+      "busServices": 0,
+      "busRouteCorridors": 32,
+      "tramStops": 0,
+      "tramLines": 0,
+      "railStations": 0,
+      "railOperators": 0,
+      "railRouteCorridors": 3,
+      "hasTimetableSimulation": true,
+      "hasLiveGpsTracking": false,
+      "busStatus": "partial",
+      "railStatus": "partial",
+      "tramStatus": "unavailable",
+      "note": "Cross-boundary corridors only (0 cross-boundary GM bus stops / 32 routes entering; 0 loaded rail stations / 3 regional rail operators traversing). Local county BODS / Merseyrail / Cumbria rail feeds not yet imported; no services fabricated."
+    },
+    "merseyside": {
+      "countyId": "merseyside",
+      "countyName": "Merseyside",
+      "busStops": 0,
+      "busServices": 0,
+      "busRouteCorridors": 22,
+      "tramStops": 0,
+      "tramLines": 0,
+      "railStations": 0,
+      "railOperators": 0,
+      "railRouteCorridors": 4,
+      "hasTimetableSimulation": true,
+      "hasLiveGpsTracking": false,
+      "busStatus": "partial",
+      "railStatus": "partial",
+      "tramStatus": "unavailable",
+      "note": "Cross-boundary corridors only (0 cross-boundary GM bus stops / 22 routes entering; 0 loaded rail stations / 4 regional rail operators traversing). Local county BODS / Merseyrail / Cumbria rail feeds not yet imported; no services fabricated."
+    },
+    "cheshire": {
+      "countyId": "cheshire",
+      "countyName": "Cheshire",
+      "busStops": 0,
+      "busServices": 0,
+      "busRouteCorridors": 25,
+      "tramStops": 0,
+      "tramLines": 0,
+      "railStations": 0,
+      "railOperators": 0,
+      "railRouteCorridors": 6,
+      "hasTimetableSimulation": true,
+      "hasLiveGpsTracking": false,
+      "busStatus": "partial",
+      "railStatus": "partial",
+      "tramStatus": "unavailable",
+      "note": "Cross-boundary corridors only (0 cross-boundary GM bus stops / 25 routes entering; 0 loaded rail stations / 6 regional rail operators traversing). Local county BODS / Merseyrail / Cumbria rail feeds not yet imported; no services fabricated."
+    },
+    "cumbria": {
+      "countyId": "cumbria",
+      "countyName": "Cumbria",
+      "busStops": 0,
+      "busServices": 0,
+      "busRouteCorridors": 0,
+      "tramStops": 0,
+      "tramLines": 0,
+      "railStations": 0,
+      "railOperators": 0,
+      "railRouteCorridors": 0,
+      "hasTimetableSimulation": false,
+      "hasLiveGpsTracking": false,
+      "busStatus": "unavailable",
+      "railStatus": "unavailable",
+      "tramStatus": "unavailable",
+      "note": "No local bus, tram, or rail timetable feed imported yet; no services fabricated."
+    }
+  }
+}

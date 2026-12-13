@@ -1,0 +1,20 @@
+{
+  "totalStations": 2629,
+  "byCountry": {
+    "England": 1994,
+    "Scotland": 360,
+    "Wales": 219,
+    "Northern Ireland": 56
+  },
+  "connectedToRailTopology": 2626,
+  "unmatchedToRailTopology": 3,
+  "duplicatesRemoved": 88,
+  "connectedByClassification": {
+    "main": 1524,
+    "branch": 1014,
+    "freight": 0,
+    "sidings": 43,
+    "heritage": 4,
+    "other": 41
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "generatedAt": "2026-12-12T15:51:22.318Z",
+  "feedDate": "2026-12-12",
+  "source": "Transport for London (TfL) Open Data & Geofabrik UK OSM",
+  "attribution": "Powered by TfL Open Data (London Buses) · Road geometry © OpenStreetMap contributors",
+  "licence": "TfL Open Data / ODbL 1.0",
+  "scheduleType": "Modelled weekday timetable on official TfL stop sequences snapped to OSM London streets",
+  "coverage": "Complete Greater London TfL Bus Network",
+  "routeCount": 678,
+  "stopCount": 20046,
+  "variantCount": 1348,
+  "totalRouteLengthKm": 9738,
+  "dailyTrips": 100479,
+  "peakSimultaneousBuses": 5354,
+  "peakTime": "08:15",
+  "osmSnapRatePct": 99.4,
+  "byCategory": {
+    "day": 459,
+    "24hour": 79,
+    "superloop": 9,
+    "night": 62,
+    "school": 69
+  }
+}

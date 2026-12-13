@@ -1,0 +1,72 @@
+{
+  "generatedAt": "2026-12-04T02:26:32.204Z",
+  "sampleDate": "Wednesday 25 November 2026",
+  "sampleDateIso": "2026-11-25",
+  "feedDate": "2026-11-19",
+  "sources": [
+    {
+      "name": "Great Britain Passenger Timetable (Network Rail / Rail Delivery Group CIF & GTFS)",
+      "license": "Open Government Licence v3.0 / National Rail Conditions of Travel",
+      "coverage": "England, Scotland, Wales (28 Train Operating Companies)"
+    },
+    {
+      "name": "Northern Ireland Railways Timetable (Open Data NI / Translink)",
+      "license": "Open Government Licence v3.0",
+      "coverage": "Northern Ireland (Translink NIR & Enterprise)"
+    }
+  ],
+  "totals": {
+    "scheduledServices": 22732,
+    "gbServices": 22332,
+    "niServices": 400,
+    "routeVariants": 4345,
+    "activeOperators": 36,
+    "matchedStations": 2634,
+    "peakSimultaneousActiveTrains": 1729,
+    "peakTime": "07:50",
+    "byCountry": {
+      "England": 18955,
+      "Scotland": 2305,
+      "Wales": 1072,
+      "Northern Ireland": 400
+    },
+    "byOperator": {
+      "GR": 204,
+      "AW": 1072,
+      "CS": 14,
+      "TP": 324,
+      "XC": 281,
+      "SR": 2291,
+      "LE": 1321,
+      "SE": 1825,
+      "GN": 403,
+      "NT": 2755,
+      "GW": 1735,
+      "XR": 702,
+      "SN": 1702,
+      "CH": 353,
+      "TL": 652,
+      "SW": 1618,
+      "LO-Windrush": 585,
+      "LO-Weaver": 315,
+      "CC": 368,
+      "LO-Mildmay": 350,
+      "LM": 1315,
+      "EM": 508,
+      "VT": 317,
+      "HX": 152,
+      "GX": 72,
+      "LO-Lioness": 148,
+      "LO-Suffragette": 141,
+      "ME": 622,
+      "IL": 66,
+      "LD": 12,
+      "NIR": 370,
+      "ENT": 30,
+      "HT": 15,
+      "LF": 10,
+      "LO-Liberty": 64,
+      "GC": 20
+    }
+  }
+}

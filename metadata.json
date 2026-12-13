@@ -1,0 +1,8 @@
+{
+  "name": "UK Transport MAP",
+  "description": "A interactive transport map\n",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
