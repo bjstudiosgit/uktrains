@@ -1,4 +1,13 @@
 import { fetchAndDecompressJson, type GeoBoundsBox } from './ukNationalBoundaries';
+import {
+  EUROSTAR_CONTINENTAL_RAIL_SEGMENTS,
+  EUROSTAR_CONTINENTAL_STATIONS,
+  EUROSTAR_DAILY_SERVICE_COUNT,
+  EUROSTAR_OPERATOR_CODE,
+  EUROSTAR_TRIPS,
+  EUROSTAR_VARIANTS,
+  EUROSTAR_VARIANT_COUNT,
+} from './eurostarData';
 
 export type UkRailLayerId =
   | 'main'
@@ -87,7 +96,17 @@ export const UK_RAIL_LAYER_MAP: Readonly<Record<UkRailLayerId, UkRailLayerMeta>>
 export interface UkRailSegmentRecord {
   id: number; // OSM Way ID
   cls: UkRailLayerId;
-  country: 'England' | 'Scotland' | 'Wales' | 'Northern Ireland' | 'Offshore / Isle of Man' | 'Unknown';
+  country:
+    | 'England'
+    | 'Scotland'
+    | 'Wales'
+    | 'Northern Ireland'
+    | 'Offshore / Isle of Man'
+    | 'France'
+    | 'Belgium'
+    | 'Netherlands'
+    | 'International'
+    | 'Unknown';
   bounds: GeoBoundsBox;
   /** Polyline vertices as flat [lat, lng, lat, lng, ...] or [lat, lng][] */
   path: Array<[number, number]>;
@@ -264,8 +283,16 @@ export async function fetchUkRailOverview(layerId: UkRailLayerId): Promise<UkRai
         if (!bundle || !Array.isArray(bundle.segments)) {
           throw new Error(`Invalid UK rail overview payload for ${layerId}`);
         }
-        overviewCache.set(layerId, bundle);
-        return bundle;
+        const mergedBundle: UkRailOverviewBundle =
+          layerId === 'main'
+            ? {
+                ...bundle,
+                featureCount: bundle.segments.length + EUROSTAR_CONTINENTAL_RAIL_SEGMENTS.length,
+                segments: [...bundle.segments, ...EUROSTAR_CONTINENTAL_RAIL_SEGMENTS],
+              }
+            : bundle;
+        overviewCache.set(layerId, mergedBundle);
+        return mergedBundle;
       })
       .catch((err) => {
         overviewPromises.delete(layerId);
@@ -380,7 +407,14 @@ export interface UkRailwayStation {
   atcoCode: string | null;
   nlc: string | null;
   operator: string;
-  country: 'England' | 'Scotland' | 'Wales' | 'Northern Ireland';
+  country:
+    | 'England'
+    | 'Scotland'
+    | 'Wales'
+    | 'Northern Ireland'
+    | 'France'
+    | 'Belgium'
+    | 'Netherlands';
   localAuthority: string;
   lat: number;
   lng: number;
@@ -428,7 +462,18 @@ export async function fetchUkRailwayStations(): Promise<UkStationsDataset> {
   if (!stationsPromise) {
     stationsPromise = fetchAndDecompressJson('/data/uk-rail/stations.json.gz')
       .then((data) => {
-        cachedStations = data as UkStationsDataset;
+        const raw = data as UkStationsDataset;
+        const existingIds = new Set(raw.stations.map((s) => s.id));
+        const extraStations = EUROSTAR_CONTINENTAL_STATIONS.filter((s) => !existingIds.has(s.id));
+        cachedStations = {
+          ...raw,
+          totals: {
+            ...raw.totals,
+            totalStations: raw.totals.totalStations + extraStations.length,
+            connectedToRailTopology: raw.totals.connectedToRailTopology + extraStations.length,
+          },
+          stations: [...raw.stations, ...extraStations],
+        };
         return cachedStations;
       })
       .catch((err) => {
@@ -518,6 +563,7 @@ export const UK_RAIL_OPERATOR_STYLES: Record<string, UkRailOperatorStyle> = {
   IL: { code: 'IL', shortName: 'Island Line', fullName: 'Island Line', line: '#dc2626', selected: '#991b1b', textColor: 'text-red-800', bgClass: 'bg-red-50' },
   NIR: { code: 'NIR', shortName: 'NI Railways', fullName: 'Translink NI Railways', line: '#059669', selected: '#047857', textColor: 'text-emerald-800', bgClass: 'bg-emerald-50' },
   ENT: { code: 'ENT', shortName: 'Enterprise', fullName: 'Translink / Iarnród Éireann Enterprise', line: '#831843', selected: '#701a75', textColor: 'text-pink-900', bgClass: 'bg-pink-50' },
+  ES: { code: 'ES', shortName: 'Eurostar', fullName: 'Eurostar International', line: '#0B1F4B', selected: '#FACC15', textColor: 'text-slate-900', bgClass: 'bg-amber-50' },
 };
 
 const DEFAULT_OPERATOR_STYLE: UkRailOperatorStyle = {
@@ -651,7 +697,21 @@ export async function fetchUkRailTimetableManifest(): Promise<UkTimetableManifes
     timetableManifestPromise = fetch('/data/uk-rail/timetable-manifest.json', { cache: 'force-cache' })
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status} fetching timetable manifest`);
-        return (await res.json()) as UkTimetableManifest;
+        const raw = (await res.json()) as UkTimetableManifest;
+        return {
+          ...raw,
+          totals: {
+            ...raw.totals,
+            scheduledServices: raw.totals.scheduledServices + EUROSTAR_DAILY_SERVICE_COUNT,
+            routeVariants: raw.totals.routeVariants + EUROSTAR_VARIANT_COUNT,
+            activeOperators: raw.totals.activeOperators + 1,
+            matchedStations: raw.totals.matchedStations + EUROSTAR_CONTINENTAL_STATIONS.length,
+            byOperator: {
+              ...raw.totals.byOperator,
+              [EUROSTAR_OPERATOR_CODE]: EUROSTAR_DAILY_SERVICE_COUNT,
+            },
+          },
+        };
       })
       .catch((err) => {
         timetableManifestPromise = null;
@@ -664,7 +724,27 @@ export async function fetchUkRailTimetableManifest(): Promise<UkTimetableManifes
 export async function fetchUkRailSchedule(): Promise<UkRailScheduleDataset> {
   if (!schedulePromise) {
     schedulePromise = fetchAndDecompressJson('/data/uk-rail/schedule.json.gz')
-      .then((data) => data as UkRailScheduleDataset)
+      .then((data) => {
+        const raw = data as UkRailScheduleDataset;
+        return {
+          manifest: {
+            ...raw.manifest,
+            totals: {
+              ...raw.manifest.totals,
+              scheduledServices: raw.manifest.totals.scheduledServices + EUROSTAR_DAILY_SERVICE_COUNT,
+              routeVariants: raw.manifest.totals.routeVariants + EUROSTAR_VARIANT_COUNT,
+              activeOperators: raw.manifest.totals.activeOperators + 1,
+              matchedStations:
+                raw.manifest.totals.matchedStations + EUROSTAR_CONTINENTAL_STATIONS.length,
+              byOperator: {
+                ...raw.manifest.totals.byOperator,
+                [EUROSTAR_OPERATOR_CODE]: EUROSTAR_DAILY_SERVICE_COUNT,
+              },
+            },
+          },
+          trips: [...raw.trips, ...EUROSTAR_TRIPS],
+        };
+      })
       .catch((err) => {
         schedulePromise = null;
         throw err;
@@ -681,6 +761,9 @@ export async function fetchUkRailVariants(): Promise<Record<string, UkRailVarian
         const map: Record<string, UkRailVariant> = {};
         for (const v of payload.variants) {
           map[v.variantId] = v;
+        }
+        for (const [k, v] of Object.entries(EUROSTAR_VARIANTS)) {
+          map[k] = v;
         }
         return map;
       })

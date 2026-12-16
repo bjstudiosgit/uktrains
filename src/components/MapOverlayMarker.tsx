@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useMap } from '@vis.gl/react-google-maps';
+import { useMapContext } from '../lib/mapContext';
 
-export interface MapOverlayMarkerProps {
+interface MapOverlayMarkerProps {
   position: { lat: number; lng: number };
   zIndex?: number;
   anchor?: 'bottom' | 'center';
@@ -12,109 +12,81 @@ export interface MapOverlayMarkerProps {
 }
 
 /**
- * Renders a React DOM marker anchored to a LatLng using google.maps.OverlayView.
- * Unlike AdvancedMarker (which requires a mapId and disables client-side MapTypeStyle),
- * OverlayView works natively with client-side map styles (e.g. hiding commercial POIs
- * while keeping landmarks) without using the deprecated google.maps.Marker class.
+ * Lightweight React portal marker projected smoothly onto the MapLibre viewport via
+ * map.project([lng, lat]). Reserved strictly for small counts (selected pin, tooltips,
+ * airport badges, clustered pins) — bulk datasets use GPU MapLibre native layers.
  */
 export const MapOverlayMarker: React.FC<MapOverlayMarkerProps> = ({
   position,
-  zIndex = 10,
+  zIndex = 20,
   anchor = 'bottom',
   interactive = true,
   title,
   children,
 }) => {
-  const map = useMap();
-  const [container] = useState<HTMLDivElement | null>(() => {
-    if (typeof document === 'undefined') return null;
-    const el = document.createElement('div');
-    el.style.position = 'absolute';
-    el.style.left = '0px';
-    el.style.top = '0px';
-    el.style.visibility = 'hidden';
-    el.style.willChange = 'left, top';
-    return el;
-  });
-
+  const { map, overlayRoot } = useMapContext();
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const posRef = useRef(position);
   posRef.current = position;
-
-  const interactiveRef = useRef(interactive);
-  interactiveRef.current = interactive;
-
-  const overlayRef = useRef<google.maps.OverlayView | null>(null);
+  const anchorRef = useRef(anchor);
+  anchorRef.current = anchor;
 
   useEffect(() => {
-    if (!container) return;
+    if (!map || !overlayRoot) return;
+
+    const div = document.createElement('div');
+    div.style.position = 'absolute';
+    div.style.left = '0';
+    div.style.top = '0';
+    div.style.willChange = 'transform';
+    div.style.zIndex = String(zIndex);
+    div.style.pointerEvents = interactive ? 'auto' : 'none';
+    if (title) div.title = title;
+
+    overlayRoot.appendChild(div);
+    setContainer(div);
+
+    const updatePosition = () => {
+      const pt = map.project([posRef.current.lng, posRef.current.lat]);
+      const x = Math.round(pt.x);
+      const y = Math.round(pt.y);
+      const offset = anchorRef.current === 'center' ? 'translate(-50%, -50%)' : 'translate(-50%, -100%)';
+      div.style.transform = `translate3d(${x}px, ${y}px, 0) ${offset}`;
+    };
+
+    updatePosition();
+    map.on('move', updatePosition);
+    map.on('zoom', updatePosition);
+    map.on('resize', updatePosition);
+
+    return () => {
+      map.off('move', updatePosition);
+      map.off('zoom', updatePosition);
+      map.off('resize', updatePosition);
+      if (div.parentNode) {
+        div.parentNode.removeChild(div);
+      }
+      setContainer(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, overlayRoot]);
+
+  useEffect(() => {
+    if (!container || !map) return;
     container.style.zIndex = String(zIndex);
-    container.style.transform =
-      anchor === 'center' ? 'translate(-50%, -50%)' : 'translate(-50%, -100%)';
     container.style.pointerEvents = interactive ? 'auto' : 'none';
     if (title) {
       container.title = title;
     } else {
       container.removeAttribute('title');
     }
-  }, [container, zIndex, anchor, interactive, title]);
+    const pt = map.project([position.lng, position.lat]);
+    const x = Math.round(pt.x);
+    const y = Math.round(pt.y);
+    const offset = anchor === 'center' ? 'translate(-50%, -50%)' : 'translate(-50%, -100%)';
+    container.style.transform = `translate3d(${x}px, ${y}px, 0) ${offset}`;
+  }, [container, map, position.lat, position.lng, zIndex, anchor, interactive, title]);
 
-  useEffect(() => {
-    if (!map || !container || typeof google === 'undefined' || !google.maps?.OverlayView) {
-      return;
-    }
-
-    class ReactMarkerOverlay extends google.maps.OverlayView {
-      override onAdd(): void {
-        const panes = this.getPanes();
-        if (!panes) return;
-        panes.overlayMouseTarget.appendChild(container);
-        if (interactiveRef.current) {
-          google.maps.OverlayView.preventMapHitsFrom(container);
-        }
-      }
-
-      override draw(): void {
-        const projection = this.getProjection();
-        const pos = posRef.current;
-        if (!projection || !pos || !Number.isFinite(pos.lat) || !Number.isFinite(pos.lng)) {
-          container.style.visibility = 'hidden';
-          return;
-        }
-        const pixel = projection.fromLatLngToDivPixel(
-          new google.maps.LatLng(pos.lat, pos.lng)
-        );
-        if (!pixel) return;
-        container.style.left = `${pixel.x}px`;
-        container.style.top = `${pixel.y}px`;
-        container.style.visibility = 'visible';
-      }
-
-      override onRemove(): void {
-        container.style.visibility = 'hidden';
-        if (container.parentNode) {
-          container.parentNode.removeChild(container);
-        }
-      }
-    }
-
-    const overlay = new ReactMarkerOverlay();
-    overlay.setMap(map);
-    overlayRef.current = overlay;
-
-    return () => {
-      overlay.setMap(null);
-      overlayRef.current = null;
-    };
-  }, [map, container]);
-
-  const posLat = position?.lat;
-  const posLng = position?.lng;
-  useEffect(() => {
-    overlayRef.current?.draw();
-  }, [posLat, posLng]);
-
-  if (!container || !position || !Number.isFinite(position.lat) || !Number.isFinite(position.lng)) {
-    return null;
-  }
+  if (!container) return null;
   return createPortal(children, container);
 };

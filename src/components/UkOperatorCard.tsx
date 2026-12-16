@@ -40,7 +40,7 @@ export const UkOperatorCard: React.FC<UkOperatorCardProps> = ({
   const op = getUkRailOperator(operatorCode);
 
   const miles = Math.round(op.uniqueCorridorKm * 0.621371);
-  const isNi = op.code === 'NIR' || op.code === 'ENT';
+  const isEurostar = op.code === 'ES';
 
   return (
     <section
@@ -53,8 +53,13 @@ export const UkOperatorCard: React.FC<UkOperatorCardProps> = ({
         <div className="flex items-start gap-2.5 min-w-0">
           <span
             aria-hidden="true"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white font-mono font-bold text-sm shadow-sm"
-            style={{ backgroundColor: op.brandColour }}
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-mono font-bold text-sm shadow-sm ${
+              isEurostar ? 'border border-[#FACC15]' : 'text-white'
+            }`}
+            style={{
+              backgroundColor: op.brandColour,
+              color: isEurostar ? op.secondaryColour : '#ffffff',
+            }}
             title={`Brand colour: ${op.brandColour}`}
           >
             {op.code}
@@ -222,15 +227,27 @@ export const UkOperatorCard: React.FC<UkOperatorCardProps> = ({
       </div>
 
       {/* Verification & Timetable Reference */}
-      <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[10px] text-emerald-950">
-        <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-        <div className="leading-tight">
-          <span className="font-semibold text-emerald-900">
-            Validated Timetable &amp; Network Rail Geometry
-          </span>{' '}
-          · Reference: Wednesday 25 November 2026 (OGL v3.0)
+      {isEurostar ? (
+        <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/75 px-2.5 py-1.5 text-[10px] text-amber-950">
+          <ShieldCheck className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+          <div className="leading-tight">
+            <span className="font-semibold text-amber-950">
+              Modelled International Weekday Timetable
+            </span>{' '}
+            · Published Eurostar 2025/2026 service pattern on OSM HS1, Channel Tunnel, LGV Nord &amp; HSL geometry (UK clock / GMT)
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[10px] text-emerald-950">
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+          <div className="leading-tight">
+            <span className="font-semibold text-emerald-900">
+              Validated Timetable &amp; Network Rail Geometry
+            </span>{' '}
+            · Reference: Wednesday 25 November 2026 (OGL v3.0)
+          </div>
+        </div>
+      )}
     </section>
   );
 };

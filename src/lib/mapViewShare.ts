@@ -3,6 +3,7 @@ import {
   type BasemapMode,
   type LayerPreferences,
 } from './layerPreferences';
+import { normalizeBasemapMode } from './mapStyles';
 import type { SimulationSpeed } from './transitTypes';
 import { ALL_UK_OPERATOR_CODES } from './ukRailOperators';
 import { LONDON_TUBE_LINE_META, type TubeLineId } from './londonTubeClient';
@@ -28,7 +29,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'United Kingdom',
     shortLabel: 'UK',
     center: { lat: 54.85, lng: -2.95 },
-    zoom: 6.0,
+    zoom: 5.1,
     description: 'Full United Kingdom overview (England, Scotland, Wales & Northern Ireland)',
   },
   {
@@ -36,7 +37,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'London',
     shortLabel: 'London',
     center: { lat: 51.5074, lng: -0.105 },
-    zoom: 11.2,
+    zoom: 10.3,
     description: 'Greater London — Underground, London Buses, DLR, London Trams & National Rail',
   },
   {
@@ -44,7 +45,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'Greater Manchester',
     shortLabel: 'Manchester',
     center: { lat: 53.4808, lng: -2.2426 },
-    zoom: 11.3,
+    zoom: 10.4,
     description: 'Greater Manchester — Metrolink, Bee Network buses & National Rail',
   },
   {
@@ -52,7 +53,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'Birmingham',
     shortLabel: 'Birmingham',
     center: { lat: 52.515, lng: -1.98 },
-    zoom: 11.6,
+    zoom: 10.7,
     description: 'Birmingham & Wolverhampton — West Midlands Metro & National Rail',
   },
   {
@@ -60,7 +61,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'Glasgow',
     shortLabel: 'Glasgow',
     center: { lat: 55.862, lng: -4.282 },
-    zoom: 12.6,
+    zoom: 11.7,
     description: 'Glasgow — Glasgow Subway circular loop & ScotRail corridors',
   },
   {
@@ -68,7 +69,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'Edinburgh',
     shortLabel: 'Edinburgh',
     center: { lat: 55.953, lng: -3.225 },
-    zoom: 12.1,
+    zoom: 11.2,
     description: 'Edinburgh — Edinburgh Trams (Airport to Newhaven) & National Rail',
   },
   {
@@ -76,7 +77,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'Newcastle',
     shortLabel: 'Newcastle',
     center: { lat: 54.978, lng: -1.545 },
-    zoom: 11.4,
+    zoom: 10.5,
     description: 'Newcastle & Sunderland — Tyne & Wear Metro coastal loop & National Rail',
   },
   {
@@ -84,7 +85,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'Sheffield',
     shortLabel: 'Sheffield',
     center: { lat: 53.385, lng: -1.435 },
-    zoom: 12.0,
+    zoom: 11.1,
     description: 'Sheffield & Rotherham — Supertram & National Rail',
   },
   {
@@ -92,7 +93,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'Nottingham',
     shortLabel: 'Nottingham',
     center: { lat: 52.954, lng: -1.175 },
-    zoom: 11.9,
+    zoom: 11.0,
     description: 'Nottingham — Nottingham Express Transit (NET) & National Rail',
   },
   {
@@ -100,7 +101,7 @@ export const UK_QUICK_LOCATIONS: readonly UkQuickLocation[] = [
     label: 'Blackpool',
     shortLabel: 'Blackpool',
     center: { lat: 53.852, lng: -3.04 },
-    zoom: 11.9,
+    zoom: 11.0,
     description: 'Blackpool & Fleetwood — Blackpool Tramway & Fylde rail',
   },
 ] as const;
@@ -116,10 +117,6 @@ const LAYER_SLUG_MAP = [
   ['rail_other', 'ukRailOtherVisible'],
   ['rail_stations', 'ukRailStationsVisible'],
   ['rail_ops', 'ukRailOperatorsVisible'],
-  ['roads_m', 'nwMotorwaysVisible'],
-  ['roads_a', 'nwARoadsVisible'],
-  ['roads_b', 'nwBRoadsVisible'],
-  ['roads_minor', 'nwMinorRoadsVisible'],
   ['gm_bus_stops', 'busStopsVisible'],
   ['gm_bus_routes', 'busRoutesVisible'],
   ['gm_tram_stops', 'tramStopsVisible'],
@@ -147,7 +144,15 @@ const SLUG_TO_KEY = new Map<string, LayerPrefBoolKey>(
 );
 
 const VALID_SPEEDS = new Set<number>([1, 5, 10, 30, 60, 120, 360, 720]);
-const VALID_BASEMAPS = new Set<string>(['map', 'satellite', 'clean']);
+const VALID_BASEMAPS = new Set<string>([
+  'standard',
+  'light',
+  'dark',
+  'transport',
+  'satellite',
+  'map',
+  'clean',
+]);
 const VALID_OPERATORS = new Set<string>(ALL_UK_OPERATOR_CODES);
 const VALID_TUBE_LINES = new Set<string>(LONDON_TUBE_LINE_META.map((l) => l.id));
 const VALID_METRO_SYSTEMS = new Set<string>(UK_METRO_SYSTEM_META.map((m) => m.id));
@@ -195,7 +200,7 @@ export function buildShareUrl(state: ShareableViewState): string {
   params.set('lng', state.lng.toFixed(4));
   params.set('z', state.zoom.toFixed(2));
 
-  if (state.basemapMode !== 'map') {
+  if (state.basemapMode !== 'standard') {
     params.set('bm', state.basemapMode);
   }
 
@@ -285,14 +290,14 @@ export function parseShareUrl(search: string): ParsedShareView {
       camera = {
         lat,
         lng,
-        zoom: Number.isFinite(zoom) ? Math.max(5, Math.min(19, zoom)) : 10,
+        zoom: Number.isFinite(zoom) ? Math.max(4, Math.min(19, zoom)) : 9.5,
       };
     }
   }
 
   const rawBm = params.get('bm');
   const basemapMode: BasemapMode | null =
-    rawBm && VALID_BASEMAPS.has(rawBm) ? (rawBm as BasemapMode) : null;
+    rawBm && VALID_BASEMAPS.has(rawBm) ? normalizeBasemapMode(rawBm) : null;
 
   let layerSlugs: string[] | null = null;
   if (params.has('l')) {

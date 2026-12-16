@@ -1047,49 +1047,6 @@ async function start() {
     res.status(404).json({ error: 'Data bundle not found.' });
   });
 
-  let cachedNwTransport: {
-    filePath: string;
-    mtimeMs: number;
-    gzipped: Buffer;
-    raw?: Buffer;
-  } | null = null;
-
-  const handleUkRoadsRequest = (req: express.Request, res: express.Response) => {
-    const filePath = resolveBundledDataPath('uk-roads/manifest.json.gz');
-    if (!filePath) {
-      res.status(404).json({ ok: false, error: 'UK road network manifest bundle not found.' });
-      return;
-    }
-    const stat = fs.statSync(filePath);
-    if (
-      !cachedNwTransport ||
-      cachedNwTransport.filePath !== filePath ||
-      cachedNwTransport.mtimeMs !== stat.mtimeMs
-    ) {
-      cachedNwTransport = {
-        filePath,
-        mtimeMs: stat.mtimeMs,
-        gzipped: fs.readFileSync(filePath),
-      };
-    }
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-    const acceptEnc = String(req.headers['accept-encoding'] ?? '');
-    if (acceptEnc.includes('gzip')) {
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Vary', 'Accept-Encoding');
-      res.send(cachedNwTransport.gzipped);
-    } else {
-      if (!cachedNwTransport.raw) {
-        cachedNwTransport.raw = zlib.gunzipSync(cachedNwTransport.gzipped);
-      }
-      res.send(cachedNwTransport.raw);
-    }
-  };
-
-  app.get('/api/transport/uk-roads', handleUkRoadsRequest);
-  app.get('/api/transport/northwest', handleUkRoadsRequest);
-
   app.get('/api/coverage/audit', (_req, res) => {
     const transportPath = resolveBundledDataPath('transport-audit.json');
     const transport = transportPath ? JSON.parse(fs.readFileSync(transportPath, 'utf8')) : null;

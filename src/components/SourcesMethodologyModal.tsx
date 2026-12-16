@@ -1,7 +1,6 @@
 import React from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import type { UkRailManifest } from '../lib/ukRailClient';
-import type { UkRoadManifest } from '../lib/ukRoadsClient';
 import type { TubeNetworkMeta } from '../lib/londonTubeClient';
 import type { LondonBusMeta } from '../lib/londonBusClient';
 import type { UkMetroNetworkDataset } from '../lib/ukMetroTramsClient';
@@ -12,7 +11,6 @@ export interface SourcesMethodologyModalProps {
   isOpen: boolean;
   onClose: () => void;
   ukRailManifest: UkRailManifest | null;
-  ukRoadManifest: UkRoadManifest | null;
   ukRailTimetableManifest: UkRailTimetableManifest | null;
   tubeNetworkMeta: TubeNetworkMeta | null;
   londonBusMeta?: LondonBusMeta | null;
@@ -37,7 +35,6 @@ export const SourcesMethodologyModal: React.FC<SourcesMethodologyModalProps> = (
   isOpen,
   onClose,
   ukRailManifest,
-  ukRoadManifest,
   ukRailTimetableManifest,
   tubeNetworkMeta,
   londonBusMeta = null,
@@ -47,18 +44,6 @@ export const SourcesMethodologyModal: React.FC<SourcesMethodologyModalProps> = (
   if (!isOpen) return null;
 
   const datasets: DatasetDocRow[] = [
-    {
-      id: 'uk-roads',
-      name: 'United Kingdom Road Networks',
-      provider: 'OpenStreetMap via Geofabrik UK',
-      licence: 'ODbL 1.0',
-      licenceUrl: 'https://www.openstreetmap.org/copyright',
-      coverage: 'Complete UK (England, Scotland, Wales, Northern Ireland)',
-      date: ukRoadManifest?.osmReplicationIso?.slice(0, 10) ?? '2026-12-04',
-      classification: 'Actual Geography',
-      notes: `${(ukRoadManifest?.totals.segments ?? 2358353).toLocaleString('en-GB')} deduplicated OSM ways (${Math.round(ukRoadManifest?.totals.totalLengthKm ?? 455127).toLocaleString('en-GB')} km) classified into Motorways, A Roads, B Roads, and Minor Roads & Streets. Static infrastructure only; road vehicle traffic is not simulated.`,
-      sourceUrl: 'https://download.geofabrik.de/europe/united-kingdom.html',
-    },
     {
       id: 'uk-rail-infra',
       name: 'United Kingdom Railway Infrastructure',
@@ -92,7 +77,19 @@ export const SourcesMethodologyModal: React.FC<SourcesMethodologyModalProps> = (
       coverage: 'Complete UK (36 train operators)',
       date: ukRailTimetableManifest?.feedDate ?? '2026-11-19',
       classification: 'Published Timetable',
-      notes: `${(ukRailTimetableManifest?.totals.scheduledServices ?? 22732).toLocaleString('en-GB')} weekday scheduled passenger journeys (representative date: ${ukRailTimetableManifest?.sampleDate ?? 'Wed 25 Nov 2026'}) snapped to curved OSM track paths across ${(ukRailTimetableManifest?.totals.routeVariants ?? 4345).toLocaleString('en-GB')} route variants. Timetable simulation only — not live Darwin/GPS feeds.`,
+      notes: `${((ukRailTimetableManifest?.totals.scheduledServices ?? 22782) - 50).toLocaleString('en-GB')} weekday scheduled passenger journeys (representative date: ${ukRailTimetableManifest?.sampleDate ?? 'Wed 25 Nov 2026'}) snapped to curved OSM track paths across ${((ukRailTimetableManifest?.totals.routeVariants ?? 4353) - 8).toLocaleString('en-GB')} route variants. Timetable simulation only — not live Darwin/GPS feeds.`,
+    },
+    {
+      id: 'eurostar-international',
+      name: 'Eurostar International Passenger Services (HS1 & Channel Tunnel)',
+      provider: 'OpenStreetMap (Relations 2905896 & 8214799) & Published Eurostar Weekday Timetables',
+      licence: 'ODbL 1.0 (Track Geometry) / Published Service Pattern',
+      licenceUrl: 'https://www.openstreetmap.org/copyright',
+      coverage: 'London St Pancras International, Lille Europe, Paris Gare du Nord, Brussels-Midi, Rotterdam Centraal & Amsterdam Centraal',
+      date: '2026-12-15',
+      classification: 'Modelled Schedule',
+      notes: '50 bidirectional weekday international services across HS1, the Channel Tunnel, LGV Nord, HSL 1, HSL 4 and HSL-Zuid (811 km corridor). Departures and durations are modelled from published Eurostar 2025/2026 weekday patterns normalised to UK clock (GMT) for synchronised playback — not live GPS telemetry.',
+      sourceUrl: 'https://www.openstreetmap.org/relation/2905896',
     },
     {
       id: 'london-tube',
@@ -176,7 +173,7 @@ export const SourcesMethodologyModal: React.FC<SourcesMethodologyModalProps> = (
               Sources &amp; Methodology
             </h2>
             <p className="text-[11px] text-slate-500">
-              BJStudio UK Transport Map · Public Beta v0.1 data provenance, licences &amp; simulation notes
+              BJStudio UK Transport Map · Public Beta v0.2 (The Open Source Mapping Update) data provenance, licences &amp; simulation notes
             </p>
           </div>
           <button
@@ -205,14 +202,14 @@ export const SourcesMethodologyModal: React.FC<SourcesMethodologyModalProps> = (
               station stop times.{' '}
               <strong className="font-semibold text-slate-800">
                 Live GPS, Darwin real-time rail feeds, TfL Trackernet, and SIRI-VM bus tracking are
-                not connected in Public Beta v0.1.
+                not connected in Public Beta v0.2.
               </strong>
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
               <div className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1.5">
                 <div className="font-semibold text-slate-900">Actual Geography</div>
                 <div className="text-[10.5px] text-slate-500">
-                  Real OSM tracks, roads, NaPTAN stops &amp; ONS/NRS/NISRA boundaries.
+                  Real OSM rail tracks, NaPTAN stops &amp; ONS/NRS/NISRA boundaries.
                 </div>
               </div>
               <div className="rounded-md border border-slate-200/80 bg-white px-2.5 py-1.5">
@@ -306,13 +303,49 @@ export const SourcesMethodologyModal: React.FC<SourcesMethodologyModalProps> = (
               Required Map &amp; Transport Data Attribution
             </h3>
             <p>
-              Map basemaps &copy; Google Maps Platform. Railway and road vector geometry &copy;{' '}
-              OpenStreetMap contributors (ODbL 1.0) via Geofabrik GmbH. Powered by TfL Open Data
-              (London Underground, London Buses, DLR &amp; London Trams). Contains National Rail /
-              Rail Delivery Group timetable data, DfT NaPTAN, Office of Rail and Road (ORR),
-              Transport for Greater Manchester (TfGM Bee Network), Open Data NI (Translink NIR),
-              and ONS / NRS / NISRA statistical boundaries &copy; Crown copyright and database right,
-              licensed under the Open Government Licence v3.0.
+              Map rendering powered by{' '}
+              <a
+                href="https://maplibre.org/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-teal-700 hover:underline"
+              >
+                MapLibre GL JS
+              </a>
+              . Vector basemap tiles provided by{' '}
+              <a
+                href="https://openfreemap.org/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-teal-700 hover:underline"
+              >
+                OpenFreeMap
+              </a>{' '}
+              using OpenMapTiles schema &copy;{' '}
+              <a
+                href="https://www.openstreetmap.org/copyright"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-teal-700 hover:underline"
+              >
+                OpenStreetMap contributors
+              </a>{' '}
+              (ODbL 1.0). Satellite basemap layer uses Sentinel-2 cloudless 2024 by{' '}
+              <a
+                href="https://s2maps.eu/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-teal-700 hover:underline"
+              >
+                EOX IT Services GmbH
+              </a>{' '}
+              (contains modified Copernicus Sentinel data 2024, CC BY 4.0). Railway vector
+              geometry &copy; OpenStreetMap contributors (ODbL 1.0) via Geofabrik GmbH. Powered by
+              TfL Open Data (London Underground, London Buses, DLR &amp; London Trams). Contains
+              National Rail / Rail Delivery Group timetable data, DfT NaPTAN, Office of Rail and
+              Road (ORR), Transport for Greater Manchester (TfGM Bee Network), Open Data NI
+              (Translink NIR), and ONS / NRS / NISRA statistical boundaries &copy; Crown copyright
+              and database right, licensed under the Open Government Licence v3.0.
             </p>
           </div>
         </div>

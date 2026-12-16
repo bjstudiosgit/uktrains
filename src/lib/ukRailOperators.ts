@@ -3,6 +3,11 @@ import {
   type UkRailVariant,
 } from './ukRailClient';
 
+import {
+  EUROSTAR_DAILY_SERVICE_COUNT,
+  EUROSTAR_UNIQUE_CORRIDOR_KM,
+} from './eurostarData';
+
 export type UkOperatorCategory =
   | 'Passenger TOC'
   | 'Open-Access Operator'
@@ -10,7 +15,8 @@ export type UkOperatorCategory =
   | 'Sleeper Service'
   | 'Urban Rapid Transit'
   | 'Island Service'
-  | 'Cross-Border Operator';
+  | 'Cross-Border Operator'
+  | 'International Operator';
 
 export interface UkRailOperatorMeta {
   readonly code: string;
@@ -716,6 +722,33 @@ export const UK_RAIL_OPERATOR_REGISTRY: Readonly<Record<string, UkRailOperatorMe
     category: 'Cross-Border Operator',
     primaryHubs: ['Belfast Grand Central', 'Newry', 'Dundalk', 'Drogheda', 'Dublin Connolly'],
     parentGroup: 'Translink (NIR) & Iarnród Éireann (Irish Rail)',
+  },
+  ES: {
+    code: 'ES',
+    shortName: 'Eurostar',
+    fullName: 'Eurostar International',
+    brandColour: '#0B1F4B',
+    secondaryColour: '#FACC15',
+    line: '#0B1F4B',
+    selected: '#FACC15',
+    textColor: 'text-slate-900',
+    bgClass: 'bg-amber-50',
+    serviceClassification: 'International High-Speed Passenger (HS1 & Channel Tunnel · Modelled Weekday)',
+    scheduledDailyServices: EUROSTAR_DAILY_SERVICE_COUNT,
+    stationsServed: 6,
+    uniqueCorridorKm: EUROSTAR_UNIQUE_CORRIDOR_KM,
+    geographicCoverage:
+      'United Kingdom, France, Belgium & Netherlands (London St Pancras – Lille – Paris / Brussels – Rotterdam – Amsterdam)',
+    category: 'International Operator',
+    primaryHubs: [
+      'London St Pancras International',
+      'Lille Europe',
+      'Paris Gare du Nord',
+      'Brussels-Midi',
+      'Rotterdam Centraal',
+      'Amsterdam Centraal',
+    ],
+    parentGroup: 'Eurostar Group (SNCF, CDPQ, SNCB/NMBS, Federated Hermes)',
   },
 };
 

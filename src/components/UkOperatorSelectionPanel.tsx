@@ -36,6 +36,7 @@ const CATEGORY_FILTERS: Array<{ id: string; label: string }> = [
   { id: 'Open-Access Operator', label: 'Open-Access' },
   { id: 'Sleeper Service', label: 'Sleeper' },
   { id: 'Cross-Border Operator', label: 'Northern Ireland & Cross-Border' },
+  { id: 'International Operator', label: 'International (Eurostar)' },
 ];
 
 export const UkOperatorSelectionPanel: React.FC<UkOperatorSelectionPanelProps> = ({
@@ -148,7 +149,7 @@ export const UkOperatorSelectionPanel: React.FC<UkOperatorSelectionPanelProps> =
                   UK Railway Operator Networks
                 </h2>
                 <span className="text-[10px] font-semibold text-rose-800 bg-rose-50 border border-rose-200 px-1.5 py-0.2 rounded-full">
-                  36 Operators · Representative Timetable
+                  {ALL_UK_OPERATOR_CODES.length} Operators · UK &amp; Eurostar
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 truncate">
@@ -182,7 +183,7 @@ export const UkOperatorSelectionPanel: React.FC<UkOperatorSelectionPanelProps> =
                 }`}
               >
                 <Check className="h-3.5 w-3.5" />
-                <span>All Operators (36)</span>
+                <span>All Operators ({ALL_UK_OPERATOR_CODES.length})</span>
               </button>
 
               <button
@@ -206,7 +207,7 @@ export const UkOperatorSelectionPanel: React.FC<UkOperatorSelectionPanelProps> =
             <div className="text-[11px] text-slate-600 font-medium tabular-nums">
               {isAllSelected ? (
                 <span className="text-emerald-700 font-semibold">
-                  ✓ Displaying all 36 railway operator networks
+                  ✓ Displaying all {ALL_UK_OPERATOR_CODES.length} railway operator networks
                 </span>
               ) : selectedOperatorCodes.length === 0 ? (
                 <span className="text-amber-700 font-medium">
@@ -217,7 +218,7 @@ export const UkOperatorSelectionPanel: React.FC<UkOperatorSelectionPanelProps> =
                   <strong className="text-slate-900 font-bold font-mono">
                     {selectedOperatorCodes.length}
                   </strong>{' '}
-                  of 36 operators selected
+                  of {ALL_UK_OPERATOR_CODES.length} operators selected
                 </span>
               )}
             </div>
@@ -294,8 +295,13 @@ export const UkOperatorSelectionPanel: React.FC<UkOperatorSelectionPanelProps> =
                     <div className="pt-0.5 shrink-0 text-slate-400 group-hover:text-slate-600">
                       {isSelected ? (
                         <div
-                          className="flex h-4 w-4 items-center justify-center rounded text-white shadow-xs"
-                          style={{ backgroundColor: op.brandColour }}
+                          className={`flex h-4 w-4 items-center justify-center rounded shadow-xs ${
+                            op.code === 'ES' ? 'border border-[#FACC15]' : 'text-white'
+                          }`}
+                          style={{
+                            backgroundColor: op.brandColour,
+                            color: op.code === 'ES' ? op.secondaryColour : '#ffffff',
+                          }}
                         >
                           <Check className="h-3 w-3 stroke-[2.5]" />
                         </div>
@@ -309,8 +315,13 @@ export const UkOperatorSelectionPanel: React.FC<UkOperatorSelectionPanelProps> =
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
                           aria-hidden="true"
-                          className="inline-flex h-4 min-w-[1.8rem] items-center justify-center rounded px-1 font-mono text-[9.5px] font-bold text-white shadow-xs"
-                          style={{ backgroundColor: op.brandColour }}
+                          className={`inline-flex h-4 min-w-[1.8rem] items-center justify-center rounded px-1 font-mono text-[9.5px] font-bold shadow-xs ${
+                            op.code === 'ES' ? 'border border-[#FACC15]' : 'text-white'
+                          }`}
+                          style={{
+                            backgroundColor: op.brandColour,
+                            color: op.code === 'ES' ? op.secondaryColour : '#ffffff',
+                          }}
                         >
                           {op.code}
                         </span>

@@ -1,5 +1,10 @@
 import React, { useEffect, useRef } from 'react';
-import { useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
+import type { MapMouseEvent } from 'maplibre-gl';
+import {
+  markMapClickConsumed,
+  useMapCanvasOverlay,
+  useMapContext,
+} from '../lib/mapContext';
 import {
   getMetrolinkLineColor,
   getRailOperatorStyle,
@@ -16,7 +21,6 @@ export interface TimetableSimulationOverlayProps {
   onHoverTrip: (tripId: string | null) => void;
 }
 
-const MAX_CANVAS_CSS_PX = 2400;
 const BUS_BG = '#0284c7';
 const BUS_SELECTED_BG = '#0c4a6e';
 const DWELL_RING_COLOR = '#f59e0b';
@@ -97,10 +101,11 @@ function drawDirectionPointer(
 }
 
 /**
- * High-performance Canvas 2D Google Maps OverlayView rendering one smoothly moving marker
- * per active scheduled trip:
+ * High-performance Canvas 2D MapLibre viewport overlay rendering one smoothly moving marker
+ * per active scheduled Greater Manchester trip:
  * - Buses: Sky-Blue numbered badge showing the service number + travel heading pointer
- * - Trams: Distinct Metrolink Pink hexagonal tram icon + travel heading pointer
+ * - Trams: Distinct Metrolink line-coloured hexagonal tram icon + travel heading pointer
+ * - Rail: Operator-coloured stadium rail capsule + travel heading pointer
  * - Dwell indicator: Amber outer ring whenever a vehicle is holding at a stop during scheduled dwell
  */
 export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProps> = ({
@@ -112,8 +117,8 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
   onSelectTrip,
   onHoverTrip,
 }) => {
-  const map = useMap();
-  const mapsLib = useMapsLibrary('maps');
+  const { map } = useMapContext();
+  const { canvasRef, syncCanvasSize } = useMapCanvasOverlay(17, visible);
 
   const propsRef = useRef({
     visible,
@@ -134,22 +139,16 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
     onHoverTrip,
   };
 
-  const overlayRef = useRef<google.maps.OverlayView | null>(null);
   const redrawRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    if (!map || !mapsLib) return;
+    if (!map) return;
 
-    let canvas: HTMLCanvasElement | null = null;
     let hitBoxes: HitBox[] = [];
-    let listeners: google.maps.MapsEventListener[] = [];
 
     const drawVehicles = () => {
-      const overlay = overlayRef.current;
-      if (!overlay || !canvas) return;
-      const projection = overlay.getProjection();
-      const mapDiv = map.getDiv();
-      if (!projection || !mapDiv) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
 
       const {
         visible: isVisible,
@@ -159,30 +158,9 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
         showStationFlash: showFlash,
       } = propsRef.current;
 
-      const width = Math.min(MAX_CANVAS_CSS_PX, Math.max(1, mapDiv.clientWidth));
-      const height = Math.min(MAX_CANVAS_CSS_PX, Math.max(1, mapDiv.clientHeight));
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-      const bounds = map.getBounds();
-      if (!bounds) return;
-      const ne = bounds.getNorthEast();
-      const sw = bounds.getSouthWest();
-      const topLeft = projection.fromLatLngToDivPixel(
-        new google.maps.LatLng(ne.lat(), sw.lng())
-      );
-      if (!topLeft) return;
-
-      canvas.style.left = `${Math.round(topLeft.x)}px`;
-      canvas.style.top = `${Math.round(topLeft.y)}px`;
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-
-      const targetW = Math.round(width * dpr);
-      const targetH = Math.round(height * dpr);
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
+      const sized = syncCanvasSize();
+      if (!sized) return;
+      const { width, height, dpr } = sized;
 
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
@@ -192,7 +170,6 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
 
       if (!isVisible || list.length === 0) return;
 
-      // Sort so buses draw first, then trams, then trains, then hovered, then selected on top
       const ordered = [...list].sort((a, b) => {
         const rank = (v: SimulatedVehicleState) =>
           v.tripId === selId
@@ -207,14 +184,13 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
         return rank(a) - rank(b);
       });
 
-      const zoom = map.getZoom() ?? 12;
-      const compactScale = zoom < 11.6 ? 0.88 : zoom > 14.5 ? 1.08 : 1;
+      const zoom = map.getZoom();
+      const compactScale = zoom < 10.6 ? 0.88 : zoom > 13.5 ? 1.08 : 1;
 
       for (const v of ordered) {
-        const divPt = projection.fromLatLngToDivPixel(new google.maps.LatLng(v.lat, v.lng));
-        if (!divPt) continue;
-        const cx = divPt.x - topLeft.x;
-        const cy = divPt.y - topLeft.y;
+        const pt = map.project([v.lng, v.lat]);
+        const cx = pt.x;
+        const cy = pt.y;
         if (cx < -40 || cx > width + 40 || cy < -40 || cy > height + 40) continue;
 
         const isSelected = v.tripId === selId;
@@ -227,13 +203,13 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
         ctx.shadowOffsetY = 1.5;
 
         if (v.mode === 'tram') {
-          const baseTramRadius = zoom < 11.0 ? 8.8 : zoom < 12.2 ? 10.2 : zoom > 14.5 ? 12.6 : 11.5;
+          const baseTramRadius =
+            zoom < 10.0 ? 8.8 : zoom < 11.2 ? 10.2 : zoom > 13.5 ? 12.6 : 11.5;
           const radius = baseTramRadius * (isSelected ? 1.24 : isHovered ? 1.12 : 1);
           const g = radius / 11.8;
           const tramPalette = getMetrolinkLineColor(v.serviceCode);
           const tramFill = isSelected ? tramPalette.selected : tramPalette.line;
 
-          // Subtle line-coloured aura halo on selected/hovered trams (and faint glow on moving trams)
           ctx.shadowBlur = 0;
           if (isSelected || isHovered) {
             drawHexagon(ctx, cx, cy, radius + (isSelected ? 6.2 : 4.2));
@@ -249,50 +225,39 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
             ctx.globalAlpha = 1;
           }
 
-          // Heading pointer when moving
           if (!v.isDwelling) {
-            drawDirectionPointer(
-              ctx,
-              cx,
-              cy,
-              v.bearingDeg,
-              radius + 0.8,
-              tramFill
-            );
+            drawDirectionPointer(ctx, cx, cy, v.bearingDeg, radius + 0.8, tramFill);
           }
 
-          // Optional amber dwell indicator ring when holding at a platform
           if (showFlash && v.isDwelling) {
             drawHexagon(ctx, cx, cy, radius + 3.0);
             ctx.strokeStyle = DWELL_RING_COLOR;
-            ctx.lineWidth = zoom < 11.5 ? 1.9 : 2.3;
+            ctx.lineWidth = zoom < 10.5 ? 1.9 : 2.3;
             ctx.stroke();
           }
 
-          // Main Bee Network Metrolink line-coloured Hexagon
           ctx.shadowBlur = isSelected ? 9 : 4.5;
           drawHexagon(ctx, cx, cy, radius);
           ctx.fillStyle = tramFill;
           ctx.fill();
           ctx.shadowBlur = 0;
           ctx.strokeStyle = isSelected ? '#0f172a' : '#ffffff';
-          ctx.lineWidth = isSelected ? 2.3 : zoom < 11.5 ? 1.5 : 1.8;
+          ctx.lineWidth = isSelected ? 2.3 : zoom < 10.5 ? 1.5 : 1.8;
           ctx.stroke();
 
-          // Crisp white tram glyph inside hexagon
           ctx.fillStyle = '#ffffff';
           drawRoundedRect(ctx, cx - 4.4 * g, cy - 4.4 * g, 8.8 * g, 7.8 * g, 1.8 * g);
           ctx.fill();
-          // Windshield
+
           ctx.fillStyle = tramFill;
           drawRoundedRect(ctx, cx - 3.2 * g, cy - 3.1 * g, 6.4 * g, 3.2 * g, 0.8 * g);
           ctx.fill();
-          // Headlights
+
           ctx.beginPath();
           ctx.arc(cx - 2.1 * g, cy + 1.8 * g, 0.9 * g, 0, Math.PI * 2);
           ctx.arc(cx + 2.1 * g, cy + 1.8 * g, 0.9 * g, 0, Math.PI * 2);
           ctx.fill();
-          // Pantograph top bar
+
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = Math.max(1.0, 1.3 * g);
           ctx.beginPath();
@@ -310,12 +275,11 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
             halfH: radius + 4,
           });
         } else if (v.mode === 'train') {
-          // Distinct National Rail operator-coloured stadium rail capsule (TOC code + locomotive dot + heading nose)
           const opStyle = getRailOperatorStyle(v.serviceCode);
           const railFill = isSelected ? opStyle.selected : opStyle.line;
           const label = opStyle.code;
           const railScale =
-            (zoom < 10.6 ? 0.84 : zoom < 12.0 ? 0.94 : zoom > 14.5 ? 1.12 : 1.02) *
+            (zoom < 9.6 ? 0.84 : zoom < 11.0 ? 0.94 : zoom > 13.5 ? 1.12 : 1.02) *
             (isSelected ? 1.22 : isHovered ? 1.1 : 1);
           const fontSize = Math.round(10 * railScale);
           ctx.font = `800 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -326,7 +290,6 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
           const x = cx - capsuleW / 2;
           const y = cy - capsuleH / 2;
 
-          // Subtle operator aura halo
           ctx.shadowBlur = 0;
           if (isSelected || isHovered) {
             drawRoundedRect(
@@ -349,35 +312,30 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
             ctx.globalAlpha = 1;
           }
 
-          // Directional heading pointer when moving along rail corridor
           if (!v.isDwelling) {
             const rad = ((v.bearingDeg - 90) * Math.PI) / 180;
             const halfRx = capsuleW / 2;
             const halfRy = capsuleH / 2;
-            const edgeOffset =
-              1 / Math.hypot(Math.cos(rad) / halfRx, Math.sin(rad) / halfRy);
+            const edgeOffset = 1 / Math.hypot(Math.cos(rad) / halfRx, Math.sin(rad) / halfRy);
             drawDirectionPointer(ctx, cx, cy, v.bearingDeg, edgeOffset + 0.6, railFill);
           }
 
-          // Optional amber dwell stadium ring when stopped at a station platform
           if (showFlash && v.isDwelling) {
             drawRoundedRect(ctx, x - 3.0, y - 3.0, capsuleW + 6.0, capsuleH + 6.0, capsuleR + 3.0);
             ctx.strokeStyle = DWELL_RING_COLOR;
-            ctx.lineWidth = zoom < 11.2 ? 1.9 : 2.3;
+            ctx.lineWidth = zoom < 10.2 ? 1.9 : 2.3;
             ctx.stroke();
           }
 
-          // Main operator-coloured rail capsule
           ctx.shadowBlur = isSelected ? 9 : 4.5;
           drawRoundedRect(ctx, x, y, capsuleW, capsuleH, capsuleR);
           ctx.fillStyle = railFill;
           ctx.fill();
           ctx.shadowBlur = 0;
           ctx.strokeStyle = isSelected ? '#0f172a' : '#ffffff';
-          ctx.lineWidth = isSelected ? 2.3 : zoom < 11.2 ? 1.6 : 1.9;
+          ctx.lineWidth = isSelected ? 2.3 : zoom < 10.2 ? 1.6 : 1.9;
           ctx.stroke();
 
-          // Tiny white locomotive headlight dot on left + bold white TOC code
           ctx.fillStyle = '#ffffff';
           ctx.beginPath();
           ctx.arc(x + 6.8 * railScale, cy, 2.0 * railScale, 0, Math.PI * 2);
@@ -395,7 +353,6 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
             halfH: capsuleH / 2 + 4,
           });
         } else {
-          // Bus badge displaying service number cleanly
           const label = v.serviceCode;
           const fontSize = Math.round(10.5 * scale);
           ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -405,7 +362,6 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
           const x = cx - badgeW / 2;
           const y = cy - badgeH / 2;
 
-          // Heading pointer when moving
           if (!v.isDwelling) {
             ctx.shadowBlur = 0;
             const ptrRadius = Math.max(badgeW, badgeH) / 2;
@@ -420,7 +376,6 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
             ctx.shadowBlur = isSelected ? 8 : 4;
           }
 
-          // Optional dwell indicator ring when holding at stop during scheduled dwell
           if (showFlash && v.isDwelling) {
             ctx.shadowBlur = 0;
             drawRoundedRect(ctx, x - 2.8, y - 2.8, badgeW + 5.6, badgeH + 5.6, 7.5 * scale);
@@ -438,7 +393,6 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
           ctx.lineWidth = isSelected ? 2.2 : 1.7;
           ctx.stroke();
 
-          // Service number text
           ctx.fillStyle = '#ffffff';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -457,25 +411,7 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
       }
     };
 
-    const findHitAtLatLng = (latLng: google.maps.LatLng): string | null => {
-      const overlay = overlayRef.current;
-      if (!overlay || hitBoxes.length === 0) return null;
-      const projection = overlay.getProjection();
-      const bounds = map.getBounds();
-      if (!projection || !bounds) return null;
-
-      const ne = bounds.getNorthEast();
-      const sw = bounds.getSouthWest();
-      const topLeft = projection.fromLatLngToDivPixel(
-        new google.maps.LatLng(ne.lat(), sw.lng())
-      );
-      const clickPx = projection.fromLatLngToDivPixel(latLng);
-      if (!topLeft || !clickPx) return null;
-
-      const px = clickPx.x - topLeft.x;
-      const py = clickPx.y - topLeft.y;
-
-      // Walk backwards so top-most drawn vehicle wins
+    const findHitAtPoint = (px: number, py: number): string | null => {
       for (let i = hitBoxes.length - 1; i >= 0; i--) {
         const hb = hitBoxes[i];
         if (Math.abs(px - hb.cx) <= hb.halfW && Math.abs(py - hb.cy) <= hb.halfH) {
@@ -485,72 +421,50 @@ export const TimetableSimulationOverlay: React.FC<TimetableSimulationOverlayProp
       return null;
     };
 
-    class VehicleOverlay extends mapsLib.OverlayView {
-      onAdd() {
-        canvas = document.createElement('canvas');
-        canvas.style.position = 'absolute';
-        canvas.style.pointerEvents = 'none';
-        canvas.style.zIndex = '55';
-        const panes = this.getPanes();
-        panes?.overlayMouseTarget.appendChild(canvas);
-        window.requestAnimationFrame(() => drawVehicles());
+    const handleClick = (e: MapMouseEvent) => {
+      if (!propsRef.current.visible) return;
+      const hit = findHitAtPoint(e.point.x, e.point.y);
+      if (hit) {
+        markMapClickConsumed(e.originalEvent);
+        propsRef.current.onSelectTrip(hit);
       }
+    };
 
-      draw() {
-        drawVehicles();
-      }
-
-      onRemove() {
-        if (canvas && canvas.parentNode) {
-          canvas.parentNode.removeChild(canvas);
+    const handleMove = (e: MapMouseEvent) => {
+      if (!propsRef.current.visible) {
+        if (propsRef.current.hoveredTripId !== null) {
+          propsRef.current.onHoverTrip(null);
         }
-        canvas = null;
-        hitBoxes = [];
+        return;
       }
-    }
+      const hit = findHitAtPoint(e.point.x, e.point.y);
+      if (hit !== propsRef.current.hoveredTripId) {
+        propsRef.current.onHoverTrip(hit);
+        map.getCanvas().style.cursor = hit ? 'pointer' : '';
+      }
+    };
 
-    const overlay = new VehicleOverlay();
-    overlay.setMap(map);
-    overlayRef.current = overlay;
     redrawRef.current = drawVehicles;
 
-    listeners = [
-      map.addListener('idle', drawVehicles),
-      map.addListener('bounds_changed', drawVehicles),
-      map.addListener('zoom_changed', drawVehicles),
-      map.addListener('projection_changed', drawVehicles),
-      map.addListener('click', (e: google.maps.MapMouseEvent) => {
-        if (!propsRef.current.visible || !e.latLng) return;
-        const hit = findHitAtLatLng(e.latLng);
-        if (hit) {
-          propsRef.current.onSelectTrip(hit);
-        }
-      }),
-      map.addListener('mousemove', (e: google.maps.MapMouseEvent) => {
-        if (!propsRef.current.visible || !e.latLng) {
-          if (propsRef.current.hoveredTripId !== null) {
-            propsRef.current.onHoverTrip(null);
-          }
-          return;
-        }
-        const hit = findHitAtLatLng(e.latLng);
-        if (hit !== propsRef.current.hoveredTripId) {
-          propsRef.current.onHoverTrip(hit);
-          map.setOptions({ draggableCursor: hit ? 'pointer' : null });
-        }
-      }),
-    ];
+    map.on('move', drawVehicles);
+    map.on('zoom', drawVehicles);
+    map.on('resize', drawVehicles);
+    map.on('click', handleClick);
+    map.on('mousemove', handleMove);
+    window.requestAnimationFrame(() => drawVehicles());
 
     return () => {
-      for (const l of listeners) l.remove();
-      map.setOptions({ draggableCursor: null });
-      overlay.setMap(null);
-      overlayRef.current = null;
+      map.off('move', drawVehicles);
+      map.off('zoom', drawVehicles);
+      map.off('resize', drawVehicles);
+      map.off('click', handleClick);
+      map.off('mousemove', handleMove);
+      if (map.getCanvas()) map.getCanvas().style.cursor = '';
       redrawRef.current = null;
+      hitBoxes = [];
     };
-  }, [map, mapsLib]);
+  }, [map, canvasRef, syncCanvasSize]);
 
-  // Redraw immediately on every simulation frame / filter / selection update
   useEffect(() => {
     redrawRef.current?.();
   }, [visible, vehicles, selectedTripId, hoveredTripId, showStationFlash]);

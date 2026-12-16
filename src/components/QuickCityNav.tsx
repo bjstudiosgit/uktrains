@@ -48,17 +48,17 @@ export const QuickCityNav: React.FC<QuickCityNavProps> = ({
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="listbox"
-        title="Jump to UK region or city (keeps simulation clock and active layers)"
-        className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors cursor-pointer ${
+        title="Jump to a UK region or city"
+        className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer ${
           open
             ? 'bg-slate-100 text-slate-950'
-            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
         }`}
       >
         <MapPin className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
         <span className="max-w-[96px] truncate sm:max-w-[130px]">{current.shortLabel}</span>
         <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+          className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-150 ${
             open ? 'rotate-180' : ''
           }`}
           aria-hidden="true"
@@ -69,12 +69,12 @@ export const QuickCityNav: React.FC<QuickCityNavProps> = ({
         <div
           role="listbox"
           aria-label="Jump to UK region or city"
-          className="absolute left-0 top-full z-50 mt-1.5 w-64 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl ring-1 ring-black/5"
+          className="absolute left-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-2xl border border-slate-200/80 bg-white/95 py-1.5 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18)] backdrop-blur-xl"
         >
-          <div className="border-b border-slate-100 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Jump to UK location
+          <div className="border-b border-slate-100 px-3.5 py-2 text-[11px] font-semibold text-slate-500">
+            Locations
           </div>
-          <div className="max-h-80 overflow-y-auto py-0.5">
+          <div className="minimal-scroll max-h-80 overflow-y-auto py-1">
             {UK_QUICK_LOCATIONS.map((loc) => {
               const active = loc.id === activeLocationId;
               return (
@@ -87,17 +87,17 @@ export const QuickCityNav: React.FC<QuickCityNavProps> = ({
                     onSelectLocation(loc);
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                  className={`flex w-full items-center justify-between gap-2.5 px-3.5 py-2 text-left transition-colors duration-150 cursor-pointer ${
                     active
-                      ? 'bg-slate-100 text-slate-950'
+                      ? 'bg-slate-100/90 text-slate-950'
                       : 'text-slate-700 hover:bg-slate-50 hover:text-slate-950'
                   }`}
                 >
-                  <div className="min-w-0 leading-tight">
-                    <div className={`text-xs truncate ${active ? 'font-semibold' : 'font-medium'}`}>
+                  <div className="min-w-0 leading-snug">
+                    <div className={`text-[12.5px] truncate ${active ? 'font-semibold' : 'font-medium'}`}>
                       {loc.label}
                     </div>
-                    <div className="mt-0.5 text-[10px] text-slate-500 truncate">
+                    <div className="mt-0.5 text-[11px] text-slate-500 truncate">
                       {loc.description}
                     </div>
                   </div>

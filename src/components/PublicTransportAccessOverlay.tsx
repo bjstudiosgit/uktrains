@@ -1,5 +1,10 @@
-import React, { useEffect, useRef } from 'react';
-import { useMap } from '@vis.gl/react-google-maps';
+import React, { useCallback, useEffect, useRef } from 'react';
+import type { MapMouseEvent } from 'maplibre-gl';
+import {
+  markMapClickConsumed,
+  useMapCanvasOverlay,
+  useMapContext,
+} from '../lib/mapContext';
 import type {
   AccessHeatmapCell,
   AccessHeatmapResponse,
@@ -27,9 +32,8 @@ export const PublicTransportAccessOverlay: React.FC<PublicTransportAccessOverlay
   onHoverCell,
   onPickMapPoint,
 }) => {
-  const map = useMap();
-  const overlayRef = useRef<google.maps.OverlayView | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { map } = useMapContext();
+  const { canvasRef, syncCanvasSize } = useMapCanvasOverlay(6, visible);
 
   const heatmapRef = useRef(heatmap);
   heatmapRef.current = heatmap;
@@ -40,7 +44,12 @@ export const PublicTransportAccessOverlay: React.FC<PublicTransportAccessOverlay
   const onPickRef = useRef(onPickMapPoint);
   onPickRef.current = onPickMapPoint;
 
-  const findCellAtLatLng = (lat: number, lng: number): AccessHeatmapCell | null => {
+  const patternsRef = useRef<{
+    walkable: CanvasPattern | null;
+    missing: CanvasPattern | null;
+  }>({ walkable: null, missing: null });
+
+  const findCellAtLatLng = useCallback((lat: number, lng: number): AccessHeatmapCell | null => {
     const hm = heatmapRef.current;
     if (!hm || hm.cells.length === 0) return null;
     const halfLat = hm.cellLatStep / 2;
@@ -52,29 +61,28 @@ export const PublicTransportAccessOverlay: React.FC<PublicTransportAccessOverlay
       }
     }
     return null;
-  };
+  }, []);
 
-  // Mount / unmount the lightweight Google Maps OverlayView canvas in overlayLayer
-  useEffect(() => {
-    if (!map || !visible || typeof google === 'undefined' || !google.maps?.OverlayView) {
-      return;
-    }
+  const drawHeatmap = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!map || !canvas || !visible) return;
+    const size = syncCanvasSize();
+    if (!size) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-    let hatchPatternCache: CanvasPattern | null = null;
-    let missingPatternCache: CanvasPattern | null = null;
+    ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+    ctx.clearRect(0, 0, size.width, size.height);
 
-    const getHatchPattern = (
-      ctx: CanvasRenderingContext2D,
-      kind: 'walkable' | 'missing'
-    ): CanvasPattern | null => {
-      if (kind === 'walkable' && hatchPatternCache) return hatchPatternCache;
-      if (kind === 'missing' && missingPatternCache) return missingPatternCache;
+    const hm = heatmapRef.current;
+    if (!hm || hm.cells.length === 0) return;
+
+    if (!patternsRef.current.walkable) {
       const tile = document.createElement('canvas');
       tile.width = 10;
       tile.height = 10;
       const tctx = tile.getContext('2d');
-      if (!tctx) return null;
-      if (kind === 'walkable') {
+      if (tctx) {
         tctx.fillStyle = 'rgba(22, 163, 74, 0.42)';
         tctx.fillRect(0, 0, 10, 10);
         tctx.strokeStyle = 'rgba(21, 128, 61, 0.55)';
@@ -85,192 +93,128 @@ export const PublicTransportAccessOverlay: React.FC<PublicTransportAccessOverlay
         tctx.moveTo(2, 12);
         tctx.lineTo(12, 2);
         tctx.stroke();
-        hatchPatternCache = ctx.createPattern(tile, 'repeat');
-        return hatchPatternCache;
+        patternsRef.current.walkable = ctx.createPattern(tile, 'repeat');
       }
-      tctx.fillStyle = 'rgba(148, 163, 184, 0.34)';
-      tctx.fillRect(0, 0, 10, 10);
-      tctx.strokeStyle = 'rgba(71, 85, 105, 0.42)';
-      tctx.lineWidth = 1.4;
-      tctx.beginPath();
-      tctx.moveTo(0, 0);
-      tctx.lineTo(10, 10);
-      tctx.moveTo(-5, 5);
-      tctx.lineTo(5, 15);
-      tctx.moveTo(5, -5);
-      tctx.lineTo(15, 5);
-      tctx.stroke();
-      missingPatternCache = ctx.createPattern(tile, 'repeat');
-      return missingPatternCache;
-    };
+    }
+    if (!patternsRef.current.missing) {
+      const tile = document.createElement('canvas');
+      tile.width = 10;
+      tile.height = 10;
+      const tctx = tile.getContext('2d');
+      if (tctx) {
+        tctx.fillStyle = 'rgba(148, 163, 184, 0.34)';
+        tctx.fillRect(0, 0, 10, 10);
+        tctx.strokeStyle = 'rgba(71, 85, 105, 0.42)';
+        tctx.lineWidth = 1.4;
+        tctx.beginPath();
+        tctx.moveTo(0, 0);
+        tctx.lineTo(10, 10);
+        tctx.moveTo(-5, 5);
+        tctx.lineTo(5, 15);
+        tctx.moveTo(5, -5);
+        tctx.lineTo(15, 5);
+        tctx.stroke();
+        patternsRef.current.missing = ctx.createPattern(tile, 'repeat');
+      }
+    }
 
-    class AccessHeatmapCanvasOverlay extends google.maps.OverlayView {
-      private canvas: HTMLCanvasElement | null = null;
+    const halfLat = hm.cellLatStep / 2;
+    const halfLng = hm.cellLngStep / 2;
+    const hovId = hoveredIdRef.current;
+    let hovRect: { x: number; y: number; w: number; h: number } | null = null;
+    const walkPat = patternsRef.current.walkable;
+    const missPat = patternsRef.current.missing;
 
-      onAdd() {
-        const canvas = document.createElement('canvas');
-        canvas.style.position = 'absolute';
-        canvas.style.pointerEvents = 'none';
-        this.canvas = canvas;
-        canvasRef.current = canvas;
-        const panes = this.getPanes();
-        panes?.overlayLayer.appendChild(canvas);
+    for (let i = 0; i < hm.cells.length; i++) {
+      const cell = hm.cells[i];
+      const cSw = map.project([cell.lng - halfLng, cell.lat - halfLat]);
+      const cNe = map.project([cell.lng + halfLng, cell.lat + halfLat]);
+
+      const rx = cSw.x;
+      const ry = cNe.y;
+      const rw = Math.max(1, cNe.x - cSw.x + 0.65);
+      const rh = Math.max(1, cSw.y - cNe.y + 0.65);
+
+      if (rx + rw < -4 || rx > size.width + 4 || ry + rh < -4 || ry > size.height + 4) {
+        continue;
       }
 
-      draw() {
-        const canvas = this.canvas;
-        const projection = this.getProjection();
-        const hm = heatmapRef.current;
-        if (!canvas || !projection) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        if (!hm || hm.cells.length === 0) {
-          canvas.width = 1;
-          canvas.height = 1;
-          return;
-        }
-
-        const halfLat = hm.cellLatStep / 2;
-        const halfLng = hm.cellLngStep / 2;
-        let minLat = Infinity;
-        let maxLat = -Infinity;
-        let minLng = Infinity;
-        let maxLng = -Infinity;
-        for (const c of hm.cells) {
-          if (c.lat - halfLat < minLat) minLat = c.lat - halfLat;
-          if (c.lat + halfLat > maxLat) maxLat = c.lat + halfLat;
-          if (c.lng - halfLng < minLng) minLng = c.lng - halfLng;
-          if (c.lng + halfLng > maxLng) maxLng = c.lng + halfLng;
-        }
-
-        const sw = projection.fromLatLngToDivPixel(new google.maps.LatLng(minLat, minLng));
-        const ne = projection.fromLatLngToDivPixel(new google.maps.LatLng(maxLat, maxLng));
-        if (!sw || !ne) return;
-
-        const left = Math.floor(Math.min(sw.x, ne.x)) - 4;
-        const top = Math.floor(Math.min(ne.y, sw.y)) - 4;
-        const width = Math.max(2, Math.ceil(Math.abs(ne.x - sw.x)) + 8);
-        const height = Math.max(2, Math.ceil(Math.abs(sw.y - ne.y)) + 8);
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-        canvas.style.left = `${left}px`;
-        canvas.style.top = `${top}px`;
-        canvas.style.width = `${width}px`;
-        canvas.style.height = `${height}px`;
-        canvas.width = Math.round(width * dpr);
-        canvas.height = Math.round(height * dpr);
-
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, width, height);
-
-        const hovId = hoveredIdRef.current;
-        let hovRect: { x: number; y: number; w: number; h: number } | null = null;
-
-        const walkPat = getHatchPattern(ctx, 'walkable');
-        const missPat = getHatchPattern(ctx, 'missing');
-
-        for (let i = 0; i < hm.cells.length; i++) {
-          const cell = hm.cells[i];
-          const cSw = projection.fromLatLngToDivPixel(
-            new google.maps.LatLng(cell.lat - halfLat, cell.lng - halfLng)
-          );
-          const cNe = projection.fromLatLngToDivPixel(
-            new google.maps.LatLng(cell.lat + halfLat, cell.lng + halfLng)
-          );
-          if (!cSw || !cNe) continue;
-
-          const rx = cSw.x - left;
-          const ry = cNe.y - top;
-          const rw = Math.max(1, cNe.x - cSw.x + 0.65);
-          const rh = Math.max(1, cSw.y - cNe.y + 0.65);
-
-          if (cell.band === 'walkable' && walkPat) {
-            ctx.globalAlpha = 1;
-            ctx.fillStyle = walkPat;
-            ctx.fillRect(rx, ry, rw, rh);
-          } else if (cell.band === 'missing_data' && missPat) {
-            ctx.globalAlpha = 1;
-            ctx.fillStyle = missPat;
-            ctx.fillRect(rx, ry, rw, rh);
-          } else {
-            const style = ACCESS_BAND_BY_ID[cell.band];
-            ctx.globalAlpha = HEATMAP_FILL_OPACITY;
-            ctx.fillStyle = style.fillHex;
-            ctx.fillRect(rx, ry, rw, rh);
-          }
-
-          if (hovId !== null && cell.id === hovId) {
-            hovRect = { x: rx, y: ry, w: rw, h: rh };
-          }
-        }
-
+      if (cell.band === 'walkable' && walkPat) {
         ctx.globalAlpha = 1;
-        if (hovRect) {
-          ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
-          ctx.lineWidth = 1.6;
-          ctx.strokeRect(hovRect.x + 0.5, hovRect.y + 0.5, hovRect.w - 1, hovRect.h - 1);
-        }
+        ctx.fillStyle = walkPat;
+        ctx.fillRect(rx, ry, rw, rh);
+      } else if (cell.band === 'missing_data' && missPat) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = missPat;
+        ctx.fillRect(rx, ry, rw, rh);
+      } else {
+        const style = ACCESS_BAND_BY_ID[cell.band];
+        ctx.globalAlpha = HEATMAP_FILL_OPACITY;
+        ctx.fillStyle = style.fillHex;
+        ctx.fillRect(rx, ry, rw, rh);
       }
 
-      onRemove() {
-        if (this.canvas && this.canvas.parentNode) {
-          this.canvas.parentNode.removeChild(this.canvas);
-        }
-        this.canvas = null;
-        canvasRef.current = null;
+      if (hovId !== null && cell.id === hovId) {
+        hovRect = { x: rx, y: ry, w: rw, h: rh };
       }
     }
 
-    const overlay = new AccessHeatmapCanvasOverlay();
-    overlay.setMap(map);
-    overlayRef.current = overlay;
+    ctx.globalAlpha = 1;
+    if (hovRect) {
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(hovRect.x + 0.5, hovRect.y + 0.5, hovRect.w - 1, hovRect.h - 1);
+    }
+  }, [map, visible, canvasRef, syncCanvasSize]);
 
-    return () => {
-      overlay.setMap(null);
-      overlayRef.current = null;
+  // Subscribe to MapLibre camera movement & pointer interaction
+  useEffect(() => {
+    if (!map || !visible) return;
+
+    const canvasEl = map.getCanvas();
+    canvasEl.style.cursor = 'crosshair';
+
+    drawHeatmap();
+
+    const handleClick = (e: MapMouseEvent) => {
+      markMapClickConsumed(e.originalEvent);
+      onPickRef.current(e.lngLat.lat, e.lngLat.lng);
     };
-  }, [map, visible]);
 
-  // Redraw whenever heatmap or hover changes
-  useEffect(() => {
-    if (visible && overlayRef.current) {
-      overlayRef.current.draw();
-    }
-  }, [visible, heatmap, hoveredCellId]);
-
-  // Always allow clicking anywhere on the map to immediately update the heatmap target point
-  useEffect(() => {
-    if (!map || !visible || typeof google === 'undefined') return;
-
-    map.setOptions({ draggableCursor: 'crosshair' });
-
-    const clickListener = map.addListener('click', (e: google.maps.MapMouseEvent) => {
-      if (!e.latLng) return;
-      onPickRef.current(e.latLng.lat(), e.latLng.lng());
-    });
-
-    const moveListener = map.addListener('mousemove', (e: google.maps.MapMouseEvent) => {
-      if (!e.latLng) return;
-      const cell = findCellAtLatLng(e.latLng.lat(), e.latLng.lng());
+    const handleMove = (e: MapMouseEvent) => {
+      const cell = findCellAtLatLng(e.lngLat.lat, e.lngLat.lng);
       if (cell?.id !== hoveredIdRef.current) {
         onHoverRef.current(cell);
       }
-    });
+    };
 
-    const outListener = map.addListener('mouseout', () => {
+    const handleOut = () => {
       if (hoveredIdRef.current !== null) {
         onHoverRef.current(null);
       }
-    });
+    };
+
+    map.on('move', drawHeatmap);
+    map.on('zoom', drawHeatmap);
+    map.on('resize', drawHeatmap);
+    map.on('click', handleClick);
+    map.on('mousemove', handleMove);
+    map.on('mouseout', handleOut);
 
     return () => {
-      google.maps.event.removeListener(clickListener);
-      google.maps.event.removeListener(moveListener);
-      google.maps.event.removeListener(outListener);
-      map.setOptions({ draggableCursor: null });
+      map.off('move', drawHeatmap);
+      map.off('zoom', drawHeatmap);
+      map.off('resize', drawHeatmap);
+      map.off('click', handleClick);
+      map.off('mousemove', handleMove);
+      map.off('mouseout', handleOut);
+      canvasEl.style.cursor = '';
     };
-  }, [map, visible]);
+  }, [map, visible, drawHeatmap, findCellAtLatLng]);
+
+  useEffect(() => {
+    if (visible) drawHeatmap();
+  }, [visible, heatmap, hoveredCellId, drawHeatmap]);
 
   if (!visible) return null;
 

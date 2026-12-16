@@ -16,6 +16,7 @@ import {
   getUkRailOperatorStyle,
   type SimulatedTrainState,
 } from '../lib/ukRailClient';
+import { EUROSTAR_SCHEDULE_DISCLOSURE } from '../lib/eurostarData';
 
 export interface UkTrainInspectorCardProps {
   train: SimulatedTrainState | null;
@@ -62,6 +63,8 @@ function getTrainServiceClassification(opCode: string): string {
       return 'Overnight First & Standard Class Sleeper Passenger';
     case 'ENT':
       return 'Cross-Border Intercity Express (Belfast – Dublin)';
+    case 'ES':
+      return 'International High-Speed Passenger (HS1 & Channel Tunnel · Modelled)';
     case 'NIR':
       return 'Standard Class Regional Passenger (NI Railways)';
     case 'SR':
@@ -135,9 +138,10 @@ export const UkTrainInspectorCard: React.FC<UkTrainInspectorCardProps> = ({
   // Realistic simulated operational speed
   let curSpeedMph = 0;
   let curSpeedKmh = 0;
+  const isEurostar = train.operatorCode === 'ES';
   if (!train.isDwelling) {
     const isIntercity = ['VT', 'GR', 'GW', 'LD', 'XC', 'TP'].includes(train.operatorCode);
-    const maxLineSpeed = isIntercity ? 125 : 100;
+    const maxLineSpeed = isEurostar ? 186 : isIntercity ? 125 : 100;
     curSpeedMph = Math.min(maxLineSpeed, Math.max(28, Math.round(schedAvgMph * 1.18)));
     curSpeedKmh = Math.round(curSpeedMph * 1.60934);
   }
@@ -146,9 +150,11 @@ export const UkTrainInspectorCard: React.FC<UkTrainInspectorCardProps> = ({
   const classification = getTrainServiceClassification(train.operatorCode);
 
   const isNi = train.operatorCode === 'NIR' || train.operatorCode === 'ENT';
-  const dataSourceText = isNi
-    ? 'Open Data NI · Translink NI Railways Timetable (Wednesday 25 Nov 2026 · OGL v3.0)'
-    : 'Network Rail & Rail Delivery Group · National Rail Timetable (Wednesday 25 Nov 2026 · OGL v3.0)';
+  const dataSourceText = isEurostar
+    ? EUROSTAR_SCHEDULE_DISCLOSURE
+    : isNi
+      ? 'Open Data NI · Translink NI Railways Timetable (Wednesday 25 Nov 2026 · OGL v3.0)'
+      : 'Network Rail & Rail Delivery Group · National Rail Timetable (Wednesday 25 Nov 2026 · OGL v3.0)';
 
   return (
     <section
@@ -160,8 +166,13 @@ export const UkTrainInspectorCard: React.FC<UkTrainInspectorCardProps> = ({
         <div className="flex items-start gap-2 min-w-0">
           <span
             aria-hidden="true"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white font-mono font-bold text-xs shadow-sm"
-            style={{ backgroundColor: opStyle.line }}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono font-bold text-xs shadow-sm ${
+              isEurostar ? 'border border-[#FACC15]' : 'text-white'
+            }`}
+            style={{
+              backgroundColor: opStyle.line,
+              color: isEurostar ? '#FACC15' : '#ffffff',
+            }}
             title={opStyle.fullName}
           >
             {opStyle.code}
@@ -172,8 +183,13 @@ export const UkTrainInspectorCard: React.FC<UkTrainInspectorCardProps> = ({
                 {opStyle.fullName}
               </span>
               <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-1 py-0.5 rounded">
-                Service #{trip.id.replace(/^GB_|^NI_/, '')}
+                Service #{trip.id.replace(/^GB_|^NI_|^INT_/, '')}
               </span>
+              {isEurostar && (
+                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-900">
+                  Modelled Schedule
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-800 truncate">
               <span>{train.origin}</span>
@@ -499,18 +515,32 @@ export const UkTrainInspectorCard: React.FC<UkTrainInspectorCardProps> = ({
         </div>
       </div>
 
-      {/* Railway Geometry Verification Status */}
-      <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[10.5px] text-emerald-950 flex items-center gap-2">
-        <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
-        <div className="leading-tight min-w-0">
-          <div className="font-semibold text-emerald-900">
-            ✓ Connected curved railway geometry verified
-          </div>
-          <div className="text-[9.5px] text-emerald-700">
-            0 points in Irish Sea · 0 disconnected jumps · Authenticated OSM &amp; RDG shapes
+      {/* Railway Geometry & Schedule Verification Status */}
+      {isEurostar ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/75 px-2.5 py-1.5 text-[10.5px] text-amber-950 flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-amber-600 shrink-0" />
+          <div className="leading-tight min-w-0">
+            <div className="font-semibold text-amber-950">
+              Modelled Eurostar weekday schedule (UK clock / GMT)
+            </div>
+            <div className="text-[9.5px] text-amber-800">
+              Published Eurostar service pattern on OSM HS1, Channel Tunnel, LGV Nord &amp; HSL tracks · Continental stops run on CET (+1h)
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[10.5px] text-emerald-950 flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+          <div className="leading-tight min-w-0">
+            <div className="font-semibold text-emerald-900">
+              ✓ Connected curved railway geometry verified
+            </div>
+            <div className="text-[9.5px] text-emerald-700">
+              0 points in Irish Sea · 0 disconnected jumps · Authenticated OSM &amp; RDG shapes
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Official Timetable Source Footer */}
       <div className="border-t border-slate-100 pt-1.5 text-[9.5px] text-slate-400 leading-snug">

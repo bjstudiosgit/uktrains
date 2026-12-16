@@ -62,13 +62,7 @@ import { UkStationCard } from './UkStationCard';
 import { UkTrainInspectorCard } from './UkTrainInspectorCard';
 import { UkOperatorCard } from './UkOperatorCard';
 import { UkCorridorCard } from './UkCorridorCard';
-import { UkRoadSegmentCard } from './UkRoadSegmentCard';
 import type { UkRailCorridorSelection } from '../lib/ukRailOperators';
-import type {
-  UkRoadClassId,
-  UkRoadManifest,
-  UkRoadSegmentRecord,
-} from '../lib/ukRoadsClient';
 import {
   LONDON_TUBE_LINE_META,
   type PreparedLondonTubeEngine,
@@ -138,20 +132,6 @@ export interface LayersPanelProps {
   onFilterUkTrainOp?: (op: string) => void;
   onFocusUkTrain?: (lat: number, lng: number) => void;
   simTimeSec?: number;
-  /** UK Roads */
-  nwMotorwaysVisible: boolean;
-  onToggleNwMotorwaysVisible: (next: boolean) => void;
-  nwARoadsVisible: boolean;
-  onToggleNwARoadsVisible: (next: boolean) => void;
-  nwBRoadsVisible: boolean;
-  onToggleNwBRoadsVisible: (next: boolean) => void;
-  nwMinorRoadsVisible: boolean;
-  onToggleNwMinorRoadsVisible: (next: boolean) => void;
-  ukRoadManifest?: UkRoadManifest | null;
-  loadingUkRoadLayers?: readonly UkRoadClassId[];
-  selectedUkRoad?: UkRoadSegmentRecord | null;
-  onClearUkRoad?: () => void;
-  onZoomToUkRoad?: (road: UkRoadSegmentRecord) => void;
   /** Greater Manchester licensed airports (Manchester Airport MAN & City Airport Barton EGCB) */
   airportsVisible: boolean;
   onToggleAirportsVisible: (next: boolean) => void;
@@ -305,19 +285,6 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
   onFilterUkTrainOp,
   onFocusUkTrain,
   simTimeSec = 30600,
-  nwMotorwaysVisible,
-  onToggleNwMotorwaysVisible,
-  nwARoadsVisible,
-  onToggleNwARoadsVisible,
-  nwBRoadsVisible,
-  onToggleNwBRoadsVisible,
-  nwMinorRoadsVisible,
-  onToggleNwMinorRoadsVisible,
-  ukRoadManifest = null,
-  loadingUkRoadLayers = [],
-  selectedUkRoad = null,
-  onClearUkRoad,
-  onZoomToUkRoad,
   airportsVisible,
   onToggleAirportsVisible,
   selectedAirportId,
@@ -452,10 +419,6 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
   const visibleCount =
     (englishRegionsVisible ? 1 : 0) +
     (countiesVisible ? 1 : 0) +
-    (nwMotorwaysVisible ? 1 : 0) +
-    (nwARoadsVisible ? 1 : 0) +
-    (nwBRoadsVisible ? 1 : 0) +
-    (nwMinorRoadsVisible ? 1 : 0) +
     (busStopsVisible ? 1 : 0) +
     (busRoutesVisible ? 1 : 0) +
     (tramStopsVisible ? 1 : 0) +
@@ -494,7 +457,6 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
       selectedUkOperator ||
       selectedUkCorridor ||
       selectedUkRailSegment ||
-      selectedUkRoad ||
       selectedEnglishRegion ||
       selectedCeremonialCounty ||
       selectedAirport ||
@@ -522,25 +484,25 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
         data-testid="left-layers-panel"
         className={
           isOpen
-            ? 'fixed inset-x-0 bottom-0 z-40 flex max-h-[82dvh] flex-col overflow-hidden rounded-t-2xl border-t border-slate-200 bg-white text-slate-900 shadow-2xl md:relative md:inset-auto md:z-20 md:h-full md:max-h-none md:w-[340px] md:shrink-0 md:rounded-none md:border-t-0 md:border-r md:border-slate-200 md:bg-white md:shadow-none'
+            ? 'fixed inset-x-0 bottom-0 z-40 flex max-h-[82dvh] flex-col overflow-hidden rounded-t-2xl border-t border-slate-200/80 bg-white text-slate-900 shadow-2xl md:relative md:inset-auto md:z-20 md:h-full md:max-h-none md:w-[340px] md:shrink-0 md:rounded-none md:border-t-0 md:border-r md:border-slate-200/80 md:bg-white md:shadow-none'
             : 'hidden'
         }
       >
         {isOpen && (
           <>
             {/* Unified top header + segmented Layers | Details switcher */}
-            <div className="shrink-0 border-b border-slate-200 bg-white px-3.5 py-2.5">
+            <div className="shrink-0 border-b border-slate-200/80 bg-white px-4 py-3">
               <div
                 aria-hidden="true"
-                className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-300 md:hidden"
+                className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 md:hidden"
               />
 
-              <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="flex items-center justify-between gap-2 mb-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-teal-700 text-white">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-teal-700 text-white">
                     <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
-                  <h1 className="truncate text-[13px] font-semibold tracking-tight text-slate-900">
+                  <h1 className="truncate text-[13.5px] font-semibold tracking-tight text-slate-900">
                     Map Layers
                   </h1>
                   {visibleCount > 0 && (
@@ -556,7 +518,7 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                       type="button"
                       onClick={onClearAllLayers}
                       title={`Turn off all ${visibleCount} active layers`}
-                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 whitespace-nowrap cursor-pointer"
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 whitespace-nowrap cursor-pointer"
                     >
                       <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>Clear</span>
@@ -569,7 +531,7 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                     aria-expanded={true}
                     aria-label="Close panel"
                     title="Close panel"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -579,16 +541,16 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
               <div
                 role="tablist"
                 aria-label="Map sidebar view"
-                className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5"
+                className="grid grid-cols-2 gap-0.5 rounded-[10px] bg-slate-200/60 p-[3px]"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={mobileTab === 'layers'}
                   onClick={() => handleSetMobileTab('layers')}
-                  className={`flex h-7 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`flex h-7 items-center justify-center gap-1.5 rounded-[7px] px-2 text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer ${
                     mobileTab === 'layers'
-                      ? 'bg-white font-semibold text-slate-950 shadow-2xs'
+                      ? 'bg-white font-semibold text-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -605,9 +567,9 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                   role="tab"
                   aria-selected={mobileTab === 'data'}
                   onClick={() => handleSetMobileTab('data')}
-                  className={`flex h-7 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`flex h-7 items-center justify-center gap-1.5 rounded-[7px] px-2 text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer ${
                     mobileTab === 'data'
-                      ? 'bg-white font-semibold text-slate-950 shadow-2xs'
+                      ? 'bg-white font-semibold text-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -629,34 +591,34 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                 aria-label="Map layer switches"
                 className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white text-slate-900"
               >
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-5">
+                <div className="minimal-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain pb-6">
                   {/* Group 1: Geography */}
-                  <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                    <h2 className="text-[11px] font-semibold text-slate-500">
+                  <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-1.5">
+                    <h2 className="text-[11.5px] font-semibold text-slate-500">
                       Geography
                     </h2>
-                    <span className="text-[10.5px] text-slate-400 whitespace-nowrap">
-                      UK boundaries
+                    <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                      Boundaries
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-100/80">
+                  <div className="divide-y divide-slate-100">
                     {/* UK Regions */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">
                         <svg viewBox="0 0 20 16" className="h-4 w-4 text-teal-600" fill="none" stroke="currentColor" strokeWidth="1.8">
                           <circle cx="10" cy="8" r="5" />
                         </svg>
                       </span>
                       <label htmlFor="layer-toggle-uk-regions" className="min-w-0 flex-1 cursor-pointer leading-snug">
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">Regions</div>
+                        <div className="text-[13px] font-medium text-slate-900 truncate">Regions</div>
                         <div
-                          className="text-[11px] text-slate-500 truncate tabular-nums"
+                          className="text-[11.5px] text-slate-500 truncate tabular-nums"
                           data-testid="uk-regions-status"
                         >
                           {englishRegionsStatus && englishRegionsStatus.validatedCount > 0
-                            ? `${englishRegionsStatus.validatedCount} UK regions (ITL1/ITL2)`
-                            : '19 UK regions (ITL1/ITL2)'}
+                            ? `${englishRegionsStatus.validatedCount} UK regions`
+                            : '19 UK regions'}
                         </div>
                       </label>
                       <button
@@ -666,30 +628,30 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={englishRegionsVisible}
                         aria-label="Toggle Regions boundary layer visibility"
                         onClick={() => onToggleEnglishRegionsVisible?.(!englishRegionsVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
-                          englishRegionsVisible ? 'bg-teal-700' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
+                          englishRegionsVisible ? 'bg-teal-700' : 'bg-slate-200/90'
                         }`}
                       >
-                        <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${englishRegionsVisible ? 'translate-x-4.5' : 'translate-x-0.5'}`} />
+                        <span className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${englishRegionsVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'}`} />
                       </button>
                     </div>
 
                     {/* UK Counties */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">
                         <svg viewBox="0 0 20 16" className="h-4 w-4 text-purple-600" fill="none" stroke="currentColor" strokeWidth="1.8">
                           <path d="M2 3h16M2 8h16M2 13h16" />
                         </svg>
                       </span>
                       <label htmlFor="layer-toggle-counties" className="min-w-0 flex-1 cursor-pointer leading-snug">
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">Counties</div>
+                        <div className="text-[13px] font-medium text-slate-900 truncate">Counties</div>
                         <div
-                          className="text-[11px] text-slate-500 truncate tabular-nums"
+                          className="text-[11.5px] text-slate-500 truncate tabular-nums"
                           data-testid="counties-status"
                         >
                           {ceremonialCountiesStatus && ceremonialCountiesStatus.validatedCount > 0
-                            ? `${ceremonialCountiesStatus.validatedCount} UK counties & lieutenancies`
-                            : '97 UK counties & lieutenancies'}
+                            ? `${ceremonialCountiesStatus.validatedCount} UK counties`
+                            : '97 UK counties'}
                         </div>
                       </label>
                       <button
@@ -699,40 +661,40 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={countiesVisible}
                         aria-label="Toggle Counties boundary layer visibility"
                         onClick={() => onToggleCountiesVisible?.(!countiesVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
-                          countiesVisible ? 'bg-teal-700' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
+                          countiesVisible ? 'bg-teal-700' : 'bg-slate-200/90'
                         }`}
                       >
-                        <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${countiesVisible ? 'translate-x-4.5' : 'translate-x-0.5'}`} />
+                        <span className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${countiesVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'}`} />
                       </button>
                     </div>
                   </div>
 
                   {/* Group 2: Railways */}
-                  <div className="mt-1 border-t border-slate-100 flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                    <h2 className="text-[11px] font-semibold text-slate-500">
+                  <div className="mt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 px-4 pt-4 pb-1.5">
+                    <h2 className="text-[11.5px] font-semibold text-slate-500">
                       Railways
                     </h2>
-                    <span className="text-[10.5px] text-slate-400 whitespace-nowrap">
-                      Complete UK · OSM
+                    <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                      UK-wide
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-100/80">
+                  <div className="divide-y divide-slate-100">
                     {/* 6 Independent National UK Railway Infrastructure Layers */}
                     {UK_RAIL_LAYERS.map((railLayer) => {
                       const isOn = ukRailVisibility[railLayer.id];
                       const isLoadingLayer = isOn && loadingUkRailLayers.includes(railLayer.id);
                       const clsStats = ukRailManifest?.classes?.[railLayer.id];
                       const subtitle = isLoadingLayer
-                        ? 'Loading track geometry…'
+                        ? 'Loading tracks…'
                         : clsStats
-                          ? `${clsStats.featureCount.toLocaleString('en-GB')} segments · ${clsStats.physicalTrackLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km`
+                          ? `${clsStats.physicalTrackLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km · ${clsStats.featureCount.toLocaleString('en-GB')} segments`
                           : railLayer.description;
                       return (
                         <div
                           key={railLayer.id}
-                          className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80"
+                          className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80"
                         >
                           <span
                             aria-hidden="true"
@@ -779,10 +741,10 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                             htmlFor={`layer-toggle-uk-rail-${railLayer.id}`}
                             className="min-w-0 flex-1 cursor-pointer leading-snug"
                           >
-                            <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                            <div className="text-[13px] font-medium text-slate-900 truncate">
                               {railLayer.label}
                             </div>
-                            <div className={`text-[11px] truncate tabular-nums ${isLoadingLayer ? 'text-teal-700 font-medium' : 'text-slate-500'}`}>
+                            <div className={`text-[11.5px] truncate tabular-nums ${isLoadingLayer ? 'text-teal-700 font-medium' : 'text-slate-500'}`}>
                               {subtitle}
                             </div>
                           </label>
@@ -794,13 +756,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                             aria-label={`Toggle ${railLayer.label} layer`}
                             onClick={() => onToggleUkRailLayer(railLayer.id, !isOn)}
                             style={isOn ? { backgroundColor: railLayer.colour } : undefined}
-                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                              isOn ? '' : 'bg-slate-200'
+                            className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                              isOn ? '' : 'bg-slate-200/90'
                             }`}
                           >
                             <span
-                              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                                isOn ? 'translate-x-4.5' : 'translate-x-0.5'
+                              className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                                isOn ? 'translate-x-[18px]' : 'translate-x-[2px]'
                               }`}
                             />
                           </button>
@@ -809,17 +771,17 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                     })}
 
                     {/* National Railway Stations */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <TrainPinIcon size="sm" className="shrink-0 text-red-600" />
                       <label
                         htmlFor="layer-toggle-uk-rail-stations"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Railway Stations
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
-                          2,629 passenger stations · ORR &amp; NaPTAN
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
+                          2,634 stations · incl. Eurostar
                         </div>
                       </label>
                       <button
@@ -829,190 +791,46 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={ukRailStationsVisible}
                         aria-label="Toggle Railway Stations layer"
                         onClick={() => onToggleUkRailStationsVisible?.(!ukRailStationsVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                          ukRailStationsVisible ? 'bg-red-700' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                          ukRailStationsVisible ? 'bg-red-700' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            ukRailStationsVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            ukRailStationsVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
                   </div>
 
-                  {/* Group 3: Roads */}
-                  <div className="mt-1 border-t border-slate-100 flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                    <h2 className="text-[11px] font-semibold text-slate-500">
-                      Roads
-                    </h2>
-                    <span className="text-[10.5px] text-slate-400 whitespace-nowrap tabular-nums">
-                      {ukRoadManifest
-                        ? `Complete UK · ${ukRoadManifest.totals.totalLengthKm.toLocaleString('en-GB', {
-                            maximumFractionDigits: 0,
-                          })} km`
-                        : 'Complete UK · OSM'}
-                    </span>
-                  </div>
-
-                  <div className="divide-y divide-slate-100/80">
-                    {/* Motorways */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
-                      <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">
-                        <span className="h-2.5 w-4 rounded-xs bg-[#0284c7]" />
-                      </span>
-                      <label htmlFor="layer-toggle-motorways" className="min-w-0 flex-1 cursor-pointer leading-snug">
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
-                          Motorways &amp; slip roads
-                        </div>
-                        <div className={`text-[11px] truncate tabular-nums ${nwMotorwaysVisible && loadingUkRoadLayers.includes('motorways') ? 'text-sky-700 font-medium' : 'text-slate-500'}`}>
-                          {nwMotorwaysVisible && loadingUkRoadLayers.includes('motorways')
-                            ? 'Loading motorway geometry…'
-                            : ukRoadManifest?.classes?.motorways
-                              ? `${ukRoadManifest.classes.motorways.segmentCount.toLocaleString('en-GB')} segments · ${ukRoadManifest.classes.motorways.totalLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km`
-                              : 'M-roads, A(M) & slip roads'}
-                        </div>
-                      </label>
-                      <button
-                        id="layer-toggle-motorways"
-                        type="button"
-                        role="switch"
-                        aria-checked={nwMotorwaysVisible}
-                        aria-label="Toggle Motorways layer"
-                        onClick={() => onToggleNwMotorwaysVisible(!nwMotorwaysVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                          nwMotorwaysVisible ? 'bg-sky-600' : 'bg-slate-200'
-                        }`}
-                      >
-                        <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${nwMotorwaysVisible ? 'translate-x-4.5' : 'translate-x-0.5'}`} />
-                      </button>
-                    </div>
-
-                    {/* A Roads */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
-                      <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">
-                        <span className="h-2 w-4 rounded-xs bg-[#15803d]" />
-                      </span>
-                      <label htmlFor="layer-toggle-aroads" className="min-w-0 flex-1 cursor-pointer leading-snug">
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
-                          A Roads
-                        </div>
-                        <div className={`text-[11px] truncate tabular-nums ${nwARoadsVisible && loadingUkRoadLayers.includes('a_roads') ? 'text-emerald-700 font-medium' : 'text-slate-500'}`}>
-                          {nwARoadsVisible && loadingUkRoadLayers.includes('a_roads')
-                            ? 'Loading A-road geometry…'
-                            : ukRoadManifest?.classes?.a_roads
-                              ? `${ukRoadManifest.classes.a_roads.segmentCount.toLocaleString('en-GB')} segments · ${ukRoadManifest.classes.a_roads.totalLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km`
-                              : 'Primary & non-primary A routes'}
-                        </div>
-                      </label>
-                      <button
-                        id="layer-toggle-aroads"
-                        type="button"
-                        role="switch"
-                        aria-checked={nwARoadsVisible}
-                        aria-label="Toggle A Roads layer"
-                        onClick={() => onToggleNwARoadsVisible(!nwARoadsVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                          nwARoadsVisible ? 'bg-emerald-600' : 'bg-slate-200'
-                        }`}
-                      >
-                        <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${nwARoadsVisible ? 'translate-x-4.5' : 'translate-x-0.5'}`} />
-                      </button>
-                    </div>
-
-                    {/* B Roads */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
-                      <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">
-                        <span className="h-1.5 w-4 rounded-xs bg-[#d97706]" />
-                      </span>
-                      <label htmlFor="layer-toggle-broads" className="min-w-0 flex-1 cursor-pointer leading-snug">
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
-                          B Roads
-                        </div>
-                        <div className={`text-[11px] truncate tabular-nums ${nwBRoadsVisible && loadingUkRoadLayers.includes('b_roads') ? 'text-amber-700 font-medium' : 'text-slate-500'}`}>
-                          {nwBRoadsVisible && loadingUkRoadLayers.includes('b_roads')
-                            ? 'Loading B-road geometry…'
-                            : ukRoadManifest?.classes?.b_roads
-                              ? `${ukRoadManifest.classes.b_roads.segmentCount.toLocaleString('en-GB')} segments · ${ukRoadManifest.classes.b_roads.totalLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km`
-                              : 'B-numbered & secondary routes'}
-                        </div>
-                      </label>
-                      <button
-                        id="layer-toggle-broads"
-                        type="button"
-                        role="switch"
-                        aria-checked={nwBRoadsVisible}
-                        aria-label="Toggle B Roads layer"
-                        onClick={() => onToggleNwBRoadsVisible(!nwBRoadsVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                          nwBRoadsVisible ? 'bg-amber-600' : 'bg-slate-200'
-                        }`}
-                      >
-                        <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${nwBRoadsVisible ? 'translate-x-4.5' : 'translate-x-0.5'}`} />
-                      </button>
-                    </div>
-
-                    {/* Minor Roads & Streets */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
-                      <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center">
-                        <span className="h-1 w-4 rounded-xs bg-[#475569]" />
-                      </span>
-                      <label htmlFor="layer-toggle-minor-roads" className="min-w-0 flex-1 cursor-pointer leading-snug">
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
-                          Minor Roads &amp; Streets
-                        </div>
-                        <div className={`text-[11px] truncate tabular-nums ${nwMinorRoadsVisible && loadingUkRoadLayers.includes('minor_roads') ? 'text-slate-700 font-medium' : 'text-slate-500'}`}>
-                          {nwMinorRoadsVisible && loadingUkRoadLayers.includes('minor_roads')
-                            ? 'Loading minor roads & streets…'
-                            : ukRoadManifest?.classes?.minor_roads
-                              ? `${ukRoadManifest.classes.minor_roads.segmentCount.toLocaleString('en-GB')} segments · ${ukRoadManifest.classes.minor_roads.totalLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km`
-                              : 'Tertiary, unclassified & residential'}
-                        </div>
-                      </label>
-                      <button
-                        id="layer-toggle-minor-roads"
-                        type="button"
-                        role="switch"
-                        aria-checked={nwMinorRoadsVisible}
-                        aria-label="Toggle Minor Roads layer"
-                        onClick={() => onToggleNwMinorRoadsVisible(!nwMinorRoadsVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                          nwMinorRoadsVisible ? 'bg-slate-700' : 'bg-slate-200'
-                        }`}
-                      >
-                        <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${nwMinorRoadsVisible ? 'translate-x-4.5' : 'translate-x-0.5'}`} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Group 4: Bus & Metrolink */}
-                  <div className="mt-1 border-t border-slate-100 flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                    <h2 className="text-[11px] font-semibold text-slate-500">
+                  {/* Group 3: Bus & Metrolink */}
+                  <div className="mt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 px-4 pt-4 pb-1.5">
+                    <h2 className="text-[11.5px] font-semibold text-slate-500">
                       Bus &amp; Metrolink
                     </h2>
-                    <span className="text-[10.5px] text-amber-700/90 whitespace-nowrap">
-                      Regional · Greater Manchester
+                    <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                      Greater Manchester
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-100/80">
+                  <div className="divide-y divide-slate-100">
                     {/* Bus Stops */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <BusPinIcon size="sm" className="shrink-0" />
                       <label
                         htmlFor="layer-toggle-bus-stops"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Bus stops
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {transitMeta
-                            ? `${transitMeta.counts.busStopsTotal.toLocaleString('en-GB')} stops · TfGM & NaPTAN`
+                            ? `${transitMeta.counts.busStopsTotal.toLocaleString('en-GB')} stops`
                             : transitLoading
-                              ? 'Loading TfGM & NaPTAN stops…'
-                              : 'TfGM scheduled + DfT NaPTAN'}
+                              ? 'Loading bus stops…'
+                              : 'Bee Network bus stops'}
                         </div>
                       </label>
                       <button
@@ -1026,20 +844,20 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                           onToggleBusStopsVisible(next);
                           if (next) setPublicTransportOpen(true);
                         }}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 cursor-pointer ${
-                          busStopsVisible ? 'bg-sky-600' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 cursor-pointer ${
+                          busStopsVisible ? 'bg-sky-600' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            busStopsVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            busStopsVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* Bus routes */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1060,13 +878,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-bus-routes"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Bus routes
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {transitMeta
-                            ? `${transitMeta.counts.busServices} scheduled Bee Network services`
-                            : 'Scheduled Bee Network bus routes'}
+                            ? `${transitMeta.counts.busServices} bus routes`
+                            : 'Bee Network bus routes'}
                         </div>
                       </label>
                       <button
@@ -1080,13 +898,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                           onToggleBusRoutesVisible(next);
                           if (next) setPublicTransportOpen(true);
                         }}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 cursor-pointer ${
-                          busRoutesVisible ? 'bg-sky-600' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 cursor-pointer ${
+                          busRoutesVisible ? 'bg-sky-600' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            busRoutesVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            busRoutesVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
@@ -1094,19 +912,19 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
 
 
                     {/* Metrolink stops */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <TramPinIcon size="sm" className="shrink-0" />
                       <label
                         htmlFor="layer-toggle-tram-stops"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Metrolink stops
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {transitMeta
                             ? `${transitMeta.counts.tramStopsTotal} platform stops`
-                            : 'Bee Network Metrolink platforms'}
+                            : 'Metrolink platforms'}
                         </div>
                       </label>
                       <button
@@ -1120,20 +938,20 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                           onToggleTramStopsVisible(next);
                           if (next) setPublicTransportOpen(true);
                         }}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-700 cursor-pointer ${
-                          tramStopsVisible ? 'bg-pink-600' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-700 cursor-pointer ${
+                          tramStopsVisible ? 'bg-pink-600' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            tramStopsVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            tramStopsVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* Metrolink routes */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1154,13 +972,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-tram-routes"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Metrolink routes
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {transitMeta
-                            ? `${transitMeta.counts.tramServices} Bee Network ${transitMeta.counts.tramServices === 1 ? 'line' : 'lines'} · ${transitMeta.counts.tramVariants} variants`
-                            : 'Bee Network Metrolink lines'}
+                            ? `${transitMeta.counts.tramServices} tram ${transitMeta.counts.tramServices === 1 ? 'line' : 'lines'}`
+                            : 'Metrolink tram lines'}
                         </div>
                       </label>
                       <button
@@ -1174,13 +992,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                           onToggleTramRoutesVisible(next);
                           if (next) setPublicTransportOpen(true);
                         }}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-700 cursor-pointer ${
-                          tramRoutesVisible ? 'bg-pink-600' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-700 cursor-pointer ${
+                          tramRoutesVisible ? 'bg-pink-600' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            tramRoutesVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            tramRoutesVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
@@ -1189,18 +1007,18 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                   </div>
 
                   {/* Group 5: London Underground */}
-                  <div className="mt-1 border-t border-slate-100 flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                    <h2 className="text-[11px] font-semibold text-slate-500">
+                  <div className="mt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 px-4 pt-4 pb-1.5">
+                    <h2 className="text-[11.5px] font-semibold text-slate-500">
                       London Underground
                     </h2>
-                    <span className="text-[10.5px] text-slate-400 whitespace-nowrap">
-                      Complete network · TfL
+                    <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                      London
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-100/80">
+                  <div className="divide-y divide-slate-100">
                     {/* Tube stations */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1212,13 +1030,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-tube-stops"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Tube stations
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {tubeNetworkMeta
-                            ? `${tubeNetworkMeta.stationCount} stations · TfL Unified API`
-                            : '272 London Underground stations'}
+                            ? `${tubeNetworkMeta.stationCount} stations`
+                            : '272 stations'}
                         </div>
                       </label>
                       <button
@@ -1228,20 +1046,20 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={tubeStopsVisible}
                         aria-label="Toggle London Underground stations layer"
                         onClick={() => onToggleTubeStopsVisible?.(!tubeStopsVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0019A8] cursor-pointer ${
-                          tubeStopsVisible ? 'bg-[#0019A8]' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0019A8] cursor-pointer ${
+                          tubeStopsVisible ? 'bg-[#0019A8]' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            tubeStopsVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            tubeStopsVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* Tube lines */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1257,13 +1075,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-tube-routes"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Tube lines
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {tubeNetworkMeta
-                            ? `${tubeNetworkMeta.lineCount} lines · ${tubeNetworkMeta.totalRouteLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km · OSM subway`
-                            : '11 Underground lines · official colours'}
+                            ? `${tubeNetworkMeta.lineCount} lines · ${tubeNetworkMeta.totalRouteLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km`
+                            : '11 Underground lines'}
                         </div>
                       </label>
                       <button
@@ -1273,13 +1091,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={tubeRoutesVisible}
                         aria-label="Toggle London Underground lines layer"
                         onClick={() => onToggleTubeRoutesVisible?.(!tubeRoutesVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0019A8] cursor-pointer ${
-                          tubeRoutesVisible ? 'bg-[#0019A8]' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0019A8] cursor-pointer ${
+                          tubeRoutesVisible ? 'bg-[#0019A8]' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            tubeRoutesVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            tubeRoutesVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
@@ -1287,18 +1105,18 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                   </div>
 
                   {/* Group 5a: London Buses (TfL) */}
-                  <div className="mt-1 border-t border-slate-100 flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                    <h2 className="text-[11px] font-semibold text-slate-500">
+                  <div className="mt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 px-4 pt-4 pb-1.5">
+                    <h2 className="text-[11.5px] font-semibold text-slate-500">
                       London Buses
                     </h2>
-                    <span className="text-[10.5px] text-slate-400 whitespace-nowrap">
-                      Greater London · TfL
+                    <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                      Greater London
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-100/80">
+                  <div className="divide-y divide-slate-100">
                     {/* London Bus stops */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1310,13 +1128,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-london-bus-stops"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           London bus stops
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {londonBusMeta
-                            ? `${londonBusMeta.stopCount.toLocaleString('en-GB')} TfL stops · NaPTAN`
-                            : '20,046 TfL stops · Greater London'}
+                            ? `${londonBusMeta.stopCount.toLocaleString('en-GB')} stops`
+                            : '20,046 stops'}
                         </div>
                       </label>
                       <button
@@ -1326,20 +1144,20 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={londonBusStopsVisible}
                         aria-label="Toggle London Bus stops layer"
                         onClick={() => onToggleLondonBusStopsVisible?.(!londonBusStopsVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC241F] cursor-pointer ${
-                          londonBusStopsVisible ? 'bg-[#DC241F]' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC241F] cursor-pointer ${
+                          londonBusStopsVisible ? 'bg-[#DC241F]' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            londonBusStopsVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            londonBusStopsVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* London Bus routes */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1355,13 +1173,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-london-bus-routes"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           London bus routes
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {londonBusMeta
-                            ? `${londonBusMeta.routeCount} routes · ${londonBusMeta.totalRouteLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km · OSM streets`
-                            : '678 routes · Day, Superloop & Night'}
+                            ? `${londonBusMeta.routeCount} routes · ${londonBusMeta.totalRouteLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km`
+                            : '678 day, Superloop & night routes'}
                         </div>
                       </label>
                       <button
@@ -1371,13 +1189,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={londonBusRoutesVisible}
                         aria-label="Toggle London Bus routes layer"
                         onClick={() => onToggleLondonBusRoutesVisible?.(!londonBusRoutesVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC241F] cursor-pointer ${
-                          londonBusRoutesVisible ? 'bg-[#DC241F]' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC241F] cursor-pointer ${
+                          londonBusRoutesVisible ? 'bg-[#DC241F]' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            londonBusRoutesVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            londonBusRoutesVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
@@ -1385,18 +1203,18 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                   </div>
 
                   {/* Group 5b: UK Metros & Trams (9 UK Cities) */}
-                  <div className="mt-1 border-t border-slate-100 flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                    <h2 className="text-[11px] font-semibold text-slate-500">
+                  <div className="mt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 px-4 pt-4 pb-1.5">
+                    <h2 className="text-[11.5px] font-semibold text-slate-500">
                       UK Metros &amp; Trams
                     </h2>
-                    <span className="text-[10.5px] text-slate-400 whitespace-nowrap">
-                      9 UK cities · Complete
+                    <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                      9 UK cities
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-100/80">
+                  <div className="divide-y divide-slate-100">
                     {/* UK Metro & Tram stations */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1411,11 +1229,11 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-uk-metro-stops"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Metro &amp; tram stops
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
-                          355 stops · Glasgow, Tyne, DLR &amp; 6 trams
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
+                          355 stops across 9 cities
                         </div>
                       </label>
                       <button
@@ -1425,20 +1243,20 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={ukMetroStopsVisible}
                         aria-label="Toggle UK Metro and Tram stops layer"
                         onClick={() => onToggleUkMetroStopsVisible?.(!ukMetroStopsVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
-                          ukMetroStopsVisible ? 'bg-teal-600' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
+                          ukMetroStopsVisible ? 'bg-teal-600' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            ukMetroStopsVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            ukMetroStopsVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* UK Metro & Tram lines */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1454,11 +1272,11 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-uk-metro-routes"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Metro &amp; tram lines
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
-                          16 lines · 371 km · Loops &amp; light rail
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
+                          16 lines · 371 km
                         </div>
                       </label>
                       <button
@@ -1468,13 +1286,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={ukMetroRoutesVisible}
                         aria-label="Toggle UK Metro and Tram lines layer"
                         onClick={() => onToggleUkMetroRoutesVisible?.(!ukMetroRoutesVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
-                          ukMetroRoutesVisible ? 'bg-teal-600' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
+                          ukMetroRoutesVisible ? 'bg-teal-600' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            ukMetroRoutesVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            ukMetroRoutesVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
@@ -1482,22 +1300,22 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                   </div>
 
                   {/* Group 6: Simulations */}
-                  <div className="mt-1 border-t border-slate-100 flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                    <h2 className="text-[11px] font-semibold text-slate-500">
+                  <div className="mt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 px-4 pt-4 pb-1.5">
+                    <h2 className="text-[11.5px] font-semibold text-slate-500">
                       Simulations
                     </h2>
-                    <span className="text-[10.5px] text-slate-400 whitespace-nowrap">
-                      Timetable sim · Not GPS
+                    <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                      Scheduled
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-100/80">
+                  <div className="divide-y divide-slate-100">
                     {/* Train simulation */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
-                        title="Simulated UK National Rail passenger trains across 36 train operating companies"
+                        title="Simulated UK National Rail and Eurostar international passenger trains across 37 operators"
                       >
                         <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none">
                           <circle
@@ -1518,13 +1336,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-train-sim"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Train simulation
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {trainSimVisible
-                            ? `${simActiveTrainCount.toLocaleString('en-GB')} active trains · 36 operators`
-                            : 'UK National Rail · 36 operators'}
+                            ? `${simActiveTrainCount.toLocaleString('en-GB')} active trains`
+                            : '37 rail operators · incl. Eurostar'}
                         </div>
                       </label>
                       <button
@@ -1534,20 +1352,20 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={trainSimVisible}
                         aria-label="Toggle Train simulation playback"
                         onClick={() => onToggleTrainSimVisible(!trainSimVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 cursor-pointer ${
-                          trainSimVisible ? 'bg-rose-700' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 cursor-pointer ${
+                          trainSimVisible ? 'bg-rose-700' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            trainSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            trainSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* Tube simulation */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1572,13 +1390,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-tube-sim"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Tube simulation
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {tubeSimVisible
-                            ? `${simActiveTubeCount.toLocaleString('en-GB')} active trains · 11 lines`
-                            : 'London Underground · 11 lines · TfL'}
+                            ? `${simActiveTubeCount.toLocaleString('en-GB')} active trains`
+                            : '11 Underground lines'}
                         </div>
                       </label>
                       <button
@@ -1588,20 +1406,20 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={tubeSimVisible}
                         aria-label="Toggle London Tube simulation playback"
                         onClick={() => onToggleTubeSimVisible?.(!tubeSimVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0019A8] cursor-pointer ${
-                          tubeSimVisible ? 'bg-[#0019A8]' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0019A8] cursor-pointer ${
+                          tubeSimVisible ? 'bg-[#0019A8]' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            tubeSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            tubeSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* UK Metros & Trams simulation (9 UK cities) */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1626,13 +1444,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-uk-metro-sim"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
-                          UK metros &amp; trams sim
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
+                          Metros &amp; trams simulation
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {ukMetroSimVisible
-                            ? `${simActiveUkMetroCount.toLocaleString('en-GB')} active vehicles · 9 cities`
-                            : 'Glasgow, Tyne, DLR, Sheffield & 5 more'}
+                            ? `${simActiveUkMetroCount.toLocaleString('en-GB')} active vehicles`
+                            : '9 UK cities'}
                         </div>
                       </label>
                       <button
@@ -1642,20 +1460,20 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={ukMetroSimVisible}
                         aria-label="Toggle UK Metros and Trams simulation playback"
                         onClick={() => onToggleUkMetroSimVisible?.(!ukMetroSimVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
-                          ukMetroSimVisible ? 'bg-teal-600' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
+                          ukMetroSimVisible ? 'bg-teal-600' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            ukMetroSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            ukMetroSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* Metrolink simulation */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1678,13 +1496,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-tram-sim"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Metrolink simulation
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {tramSimVisible
-                            ? `${simActiveTramCount} active ${simActiveTramCount === 1 ? 'tram' : 'trams'} · 7 lines`
-                            : 'Greater Manchester · 7 tram lines'}
+                            ? `${simActiveTramCount} active ${simActiveTramCount === 1 ? 'tram' : 'trams'}`
+                            : 'Greater Manchester · 7 lines'}
                         </div>
                       </label>
                       <button
@@ -1694,20 +1512,20 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={tramSimVisible}
                         aria-label="Toggle Metrolink tram simulation playback"
                         onClick={() => onToggleTramSimVisible(!tramSimVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-700 cursor-pointer ${
-                          tramSimVisible ? 'bg-pink-600' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-700 cursor-pointer ${
+                          tramSimVisible ? 'bg-pink-600' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            tramSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            tramSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* Bus simulation */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1732,13 +1550,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-bus-sim"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Bus simulation
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {busSimVisible
                             ? `${simActiveBusCount} active ${simActiveBusCount === 1 ? 'bus' : 'buses'}`
-                            : 'Greater Manchester · Bee Network'}
+                            : 'Greater Manchester'}
                         </div>
                       </label>
                       <button
@@ -1748,24 +1566,24 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={busSimVisible}
                         aria-label="Toggle Bus simulation playback"
                         onClick={() => onToggleBusSimVisible(!busSimVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 cursor-pointer ${
-                          busSimVisible ? 'bg-sky-600' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 cursor-pointer ${
+                          busSimVisible ? 'bg-sky-600' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            busSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            busSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
                     </div>
 
                     {/* London Bus simulation */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
-                        title="Simulated TfL London Buses across 678 routes (modelled weekday timetable)"
+                        title="Simulated TfL London Buses across 678 routes"
                       >
                         <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none">
                           <circle
@@ -1786,13 +1604,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-london-bus-sim"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           London bus simulation
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                        <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                           {londonBusSimVisible
-                            ? `${simActiveLondonBusCount.toLocaleString('en-GB')} active buses · 678 routes`
-                            : 'TfL Greater London · 678 routes'}
+                            ? `${simActiveLondonBusCount.toLocaleString('en-GB')} active buses`
+                            : 'Greater London · 678 routes'}
                         </div>
                       </label>
                       <button
@@ -1802,13 +1620,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={londonBusSimVisible}
                         aria-label="Toggle London Bus simulation playback"
                         onClick={() => onToggleLondonBusSimVisible?.(!londonBusSimVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC241F] cursor-pointer ${
-                          londonBusSimVisible ? 'bg-[#DC241F]' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC241F] cursor-pointer ${
+                          londonBusSimVisible ? 'bg-[#DC241F]' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            londonBusSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            londonBusSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
@@ -1816,22 +1634,22 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                   </div>
 
                   {/* Group 5: Airports & Travel Access */}
-                  <div className="mt-1 border-t border-slate-100 flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-                    <h2 className="text-[11px] font-semibold text-slate-500">
+                  <div className="mt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 px-4 pt-4 pb-1.5">
+                    <h2 className="text-[11.5px] font-semibold text-slate-500">
                       Airports &amp; Access
                     </h2>
-                    <span className="text-[10.5px] text-slate-400 whitespace-nowrap">
+                    <span className="text-[11px] text-slate-400 whitespace-nowrap">
                       Greater Manchester
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-100/80">
+                  <div className="divide-y divide-slate-100">
                     {/* Airports */}
-                    <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                    <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                       <span
                         aria-hidden="true"
                         className="flex h-5 w-5 shrink-0 items-center justify-center"
-                        title="Manchester Airport (MAN / EGCC) and City Airport Barton (EGCB)"
+                        title="Manchester Airport (MAN) and City Airport Barton (EGCB)"
                       >
                         <AirportPinIcon size="sm" className="shrink-0" />
                       </span>
@@ -1839,11 +1657,11 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         htmlFor="layer-toggle-airports"
                         className="min-w-0 flex-1 cursor-pointer leading-snug"
                       >
-                        <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                        <div className="text-[13px] font-medium text-slate-900 truncate">
                           Airports
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          Manchester (MAN) · Barton (EGCB)
+                        <div className="text-[11.5px] text-slate-500 truncate">
+                          Manchester &amp; Barton
                         </div>
                       </label>
                       <button
@@ -1853,13 +1671,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         aria-checked={airportsVisible}
                         aria-label="Toggle Greater Manchester airports layer"
                         onClick={() => onToggleAirportsVisible(!airportsVisible)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 cursor-pointer ${
-                          airportsVisible ? 'bg-indigo-700' : 'bg-slate-200'
+                        className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 cursor-pointer ${
+                          airportsVisible ? 'bg-indigo-700' : 'bg-slate-200/90'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                            airportsVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                          className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                            airportsVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </button>
@@ -1867,7 +1685,7 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
 
                     {/* Public transport access */}
                     <div>
-                      <div className="flex items-center gap-3 px-3.5 py-2 transition-colors hover:bg-slate-50/80">
+                      <div className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50/80">
                         <span
                           aria-hidden="true"
                           className="flex h-5 w-5 shrink-0 items-center justify-center"
@@ -1885,10 +1703,10 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                           htmlFor="layer-toggle-public-transport-access"
                           className="min-w-0 flex-1 cursor-pointer leading-snug"
                         >
-                          <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                          <div className="text-[13px] font-medium text-slate-900 truncate">
                             Public transport access
                           </div>
-                          <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                          <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                             {publicTransportAccessVisible
                               ? `${accessPlace.label} · click map to move`
                               : 'Travel-time heat map'}
@@ -1903,13 +1721,13 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                           onClick={() =>
                             onTogglePublicTransportAccessVisible(!publicTransportAccessVisible)
                           }
-                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
-                            publicTransportAccessVisible ? 'bg-teal-700' : 'bg-slate-200'
+                          className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 cursor-pointer ${
+                            publicTransportAccessVisible ? 'bg-teal-700' : 'bg-slate-200/90'
                           }`}
                         >
                           <span
-                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                              publicTransportAccessVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                            className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                              publicTransportAccessVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                             }`}
                           />
                         </button>
@@ -1939,7 +1757,7 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                 aria-label="Active layer filters, legends, and area details"
                 className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white text-slate-900"
               >
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-3 pb-6 space-y-3">
+                <div className="minimal-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3.5 pb-6 space-y-3">
                   {selectedTubeTrain && (
                     <TubeTrainInspectorCard
                       train={selectedTubeTrain}
@@ -2139,15 +1957,6 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                     />
                   )}
 
-                  {selectedUkRoad && (
-                    <UkRoadSegmentCard
-                      road={selectedUkRoad}
-                      manifest={ukRoadManifest}
-                      onClear={() => onClearUkRoad?.()}
-                      onZoomToRoad={onZoomToUkRoad}
-                    />
-                  )}
-
                   {selectedEnglishRegion ? (
                     <div
                       className="rounded-lg border border-slate-200/90 bg-slate-50/75 p-2.5 space-y-2.5"
@@ -2327,7 +2136,7 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                         Select any transport feature
                       </div>
                       <p className="text-[11px] leading-relaxed text-slate-500">
-                        Click a train, station, bus, tram, road, region, or county on the map to inspect its live details here.
+                        Click a train, station, bus, tram, region, or county on the map to inspect its live details here.
                       </p>
                     </div>
                   ) : null}
@@ -2570,10 +2379,6 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
 
                   {/* 6. Compact Visible Layer Legends */}
                   {(anyTransitVisible ||
-                    nwMotorwaysVisible ||
-                    nwARoadsVisible ||
-                    nwBRoadsVisible ||
-                    nwMinorRoadsVisible ||
                     airportsVisible ||
                     publicTransportAccessVisible ||
                     tramSimVisible ||
@@ -2582,70 +2387,6 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                     ukRailStationsVisible ||
                     Object.values(ukRailVisibility).some(Boolean)) && (
                   <div className="border-t border-slate-200 pt-2.5 space-y-2.5" aria-label="Visible layer legends">
-                    {/* UK Road Network Legends */}
-                    {nwMotorwaysVisible && (
-                      <div className="flex items-center gap-2 text-[11px]">
-                        <span aria-hidden="true" className="h-2 w-4 shrink-0 rounded-xs bg-[#0284c7]" />
-                        <div className="leading-tight min-w-0">
-                          <div className="font-semibold text-slate-700 truncate">
-                            Motorways &amp; Slip Roads (United Kingdom)
-                          </div>
-                          <div className="text-[10px] text-slate-500 truncate">
-                            {ukRoadManifest?.classes?.motorways
-                              ? `${ukRoadManifest.classes.motorways.segmentCount.toLocaleString('en-GB')} segments · ${ukRoadManifest.classes.motorways.totalLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km · Click any segment to inspect`
-                              : 'Geofabrik UK OpenStreetMap motorways & slip roads'}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {nwARoadsVisible && (
-                      <div className="flex items-center gap-2 text-[11px]">
-                        <span aria-hidden="true" className="h-1.5 w-4 shrink-0 rounded-xs bg-[#15803d]" />
-                        <div className="leading-tight min-w-0">
-                          <div className="font-semibold text-slate-700 truncate">
-                            A Roads (Primary &amp; Non-Primary · UK)
-                          </div>
-                          <div className="text-[10px] text-slate-500 truncate">
-                            {ukRoadManifest?.classes?.a_roads
-                              ? `${ukRoadManifest.classes.a_roads.segmentCount.toLocaleString('en-GB')} segments · ${ukRoadManifest.classes.a_roads.totalLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km · Click any segment to inspect`
-                              : 'Geofabrik UK OpenStreetMap primary & non-primary A roads'}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {nwBRoadsVisible && (
-                      <div className="flex items-center gap-2 text-[11px]">
-                        <span aria-hidden="true" className="h-1.5 w-4 shrink-0 rounded-xs bg-[#d97706]" />
-                        <div className="leading-tight min-w-0">
-                          <div className="font-semibold text-slate-700 truncate">
-                            B Roads (United Kingdom)
-                          </div>
-                          <div className="text-[10px] text-slate-500 truncate">
-                            {ukRoadManifest?.classes?.b_roads
-                              ? `${ukRoadManifest.classes.b_roads.segmentCount.toLocaleString('en-GB')} segments · ${ukRoadManifest.classes.b_roads.totalLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km · Click any segment to inspect`
-                              : 'Geofabrik UK OpenStreetMap B roads'}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {nwMinorRoadsVisible && (
-                      <div className="flex items-center gap-2 text-[11px]">
-                        <span aria-hidden="true" className="h-1 w-4 shrink-0 rounded-xs bg-[#475569]" />
-                        <div className="leading-tight min-w-0">
-                          <div className="font-semibold text-slate-700 truncate">
-                            Minor Roads &amp; Residential Streets (UK)
-                          </div>
-                          <div className="text-[10px] text-slate-500 truncate">
-                            {ukRoadManifest?.classes?.minor_roads
-                              ? `${ukRoadManifest.classes.minor_roads.segmentCount.toLocaleString('en-GB')} segments · ${ukRoadManifest.classes.minor_roads.totalLengthKm.toLocaleString('en-GB', { maximumFractionDigits: 0 })} km · Click any segment to inspect`
-                              : 'Geofabrik UK OpenStreetMap tertiary, unclassified & residential roads'}
-                          </div>
-                        </div>
-                      </div>
-                    )}
                     {/* Airports Legend (Manchester Airport & Barton Airport) */}
                     {airportsVisible && (
                       <div className="flex items-center gap-2 text-[11px]">
@@ -2746,9 +2487,9 @@ const LayersPanelComponent: React.FC<LayersPanelProps> = ({
                       <div className="flex items-center gap-2 text-[11px]">
                         <TrainPinIcon size="sm" className="shrink-0 text-red-600" />
                         <div className="leading-tight min-w-0">
-                          <div className="font-semibold text-slate-700 truncate">Railway Stations (United Kingdom)</div>
+                          <div className="font-semibold text-slate-700 truncate">Railway Stations (UK &amp; Eurostar)</div>
                           <div className="text-[10px] text-slate-500 truncate">
-                            2,629 active passenger stations · National Rail &amp; Translink NI
+                            2,629 UK National Rail / NIR stations + 5 continental Eurostar hubs (navy/yellow)
                           </div>
                         </div>
                       </div>

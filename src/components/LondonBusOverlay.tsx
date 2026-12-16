@@ -1,5 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { MapMouseEvent } from 'maplibre-gl';
+import {
+  addLayerInSlot,
+  isMapStyleReady,
+  markMapClickConsumed,
+  safeRemoveLayersAndSources,
+  upsertGeoJsonSource,
+  useMapCanvasOverlay,
+  useMapContext,
+} from '../lib/mapContext';
 import {
   buildFullLondonBusState,
   evaluateLondonBusPosition,
@@ -19,11 +28,31 @@ import type {
   LondonBusWorkerResponse,
 } from '../workers/londonBusSimWorker';
 
-const MAX_CANVAS_CSS_PX = 2800;
 const DWELL_RING_COLOR = '#f59e0b';
 
+const LBUS_ROUTES_SRC = 'bj-lbus-routes-src';
+const LBUS_STOPS_SRC = 'bj-lbus-stops-src';
+const LBUS_ROUTE_LAYERS = [
+  'bj-lbus-routes-bg',
+  'bj-lbus-routes-active-casing',
+  'bj-lbus-routes-active-core',
+] as const;
+const LBUS_STOP_LAYERS = [
+  'bj-lbus-stops-dot',
+  'bj-lbus-stops-sel-halo',
+  'bj-lbus-stops-sel-core',
+  'bj-lbus-stops-labels',
+] as const;
+
+const LBUS_SEL_ROUTE_SRC = 'bj-lbus-sel-route-src';
+const LBUS_SEL_ROUTE_LAYERS = [
+  'bj-lbus-sel-casing',
+  'bj-lbus-sel-completed',
+  'bj-lbus-sel-remaining',
+] as const;
+
 /* ============================================================================
- * 1. London Buses Network Overlay (678 TfL Routes & 20,046 TfL Bus Stops)
+ * 1. London Buses Network Overlay (GPU-native 678 TfL Routes & 20,046 Stops)
  * ============================================================================ */
 
 export interface LondonBusNetworkOverlayProps {
@@ -35,13 +64,6 @@ export interface LondonBusNetworkOverlayProps {
   onNetworkLoaded?: (network: LondonBusNetworkDataset) => void;
 }
 
-interface StopHitBox {
-  stop: LondonBusStopRecord;
-  cx: number;
-  cy: number;
-  r: number;
-}
-
 export const LondonBusNetworkOverlay: React.FC<LondonBusNetworkOverlayProps> = ({
   routesVisible,
   stopsVisible,
@@ -50,32 +72,14 @@ export const LondonBusNetworkOverlay: React.FC<LondonBusNetworkOverlayProps> = (
   onSelectStop,
   onNetworkLoaded,
 }) => {
-  const map = useMap();
-  const mapsLib = useMapsLibrary('maps');
-
+  const { map, styleVersion } = useMapContext();
   const [network, setNetwork] = useState<LondonBusNetworkDataset | null>(null);
-  const overlayRef = useRef<google.maps.OverlayView | null>(null);
-  const hitBoxesRef = useRef<StopHitBox[]>([]);
-  const hoveredStopIdRef = useRef<string | null>(null);
 
-  const propsRef = useRef({
-    routesVisible,
-    stopsVisible,
-    filterRouteId,
-    selectedStopId,
-    onSelectStop,
-  });
-  propsRef.current = {
-    routesVisible,
-    stopsVisible,
-    filterRouteId,
-    selectedStopId,
-    onSelectStop,
-  };
+  const onSelectStopRef = useRef(onSelectStop);
+  onSelectStopRef.current = onSelectStop;
 
   const anyVisible = routesVisible || stopsVisible;
 
-  // Lazy-load London Bus network only when routes or stops are enabled
   useEffect(() => {
     if (!anyVisible || network) return;
     let cancelled = false;
@@ -94,454 +98,283 @@ export const LondonBusNetworkOverlay: React.FC<LondonBusNetworkOverlayProps> = (
     };
   }, [anyVisible, network, onNetworkLoaded]);
 
+  const stopById = useMemo(() => {
+    const m = new Map<string, LondonBusStopRecord>();
+    if (network) {
+      for (const s of network.stops) m.set(s.id, s);
+    }
+    return m;
+  }, [network]);
+
+  const stopByIdRef = useRef(stopById);
+  stopByIdRef.current = stopById;
+
+  const routesGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
+    if (!network) return { type: 'FeatureCollection', features: [] };
+
+    const colorByRouteId = new Map<string, string>();
+    for (const r of network.routes) colorByRouteId.set(r.id, r.color);
+
+    const features: GeoJSON.Feature[] = [];
+    for (const v of network.variants) {
+      if (v.path.length < 2) continue;
+      const isActive = Boolean(filterRouteId && v.routeId === filterRouteId);
+      // Include outbound for all routes, and inbound for active route (or high zoom)
+      if (!isActive && v.direction !== 'outbound') continue;
+
+      const color = colorByRouteId.get(v.routeId) ?? '#DC241F';
+      features.push({
+        type: 'Feature',
+        properties: {
+          routeId: v.routeId,
+          color,
+          isActive: isActive ? 1 : 0,
+          isSuperloop: color === '#007229' ? 1 : 0,
+          isNight: color === '#1D2951' ? 1 : 0,
+        },
+        geometry: {
+          type: 'LineString',
+          coordinates: v.path.map(([lat, lng]) => [lng, lat]),
+        },
+      });
+    }
+    return { type: 'FeatureCollection', features };
+  }, [network, filterRouteId]);
+
+  const stopsGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
+    if (!network) return { type: 'FeatureCollection', features: [] };
+
+    const features: GeoJSON.Feature[] = [];
+    for (const st of network.stops) {
+      if (filterRouteId && !st.routes.includes(filterRouteId)) continue;
+      features.push({
+        type: 'Feature',
+        properties: {
+          id: st.id,
+          name: st.name,
+          isSelected: st.id === selectedStopId ? 1 : 0,
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [st.lng, st.lat],
+        },
+      });
+    }
+    return { type: 'FeatureCollection', features };
+  }, [network, filterRouteId, selectedStopId]);
+
+  // Mount GPU-native London Bus Routes layers
   useEffect(() => {
-    if (!map || !mapsLib || !network) return;
-
-    const routeColorById = new Map<string, string>();
-    for (const r of network.routes) {
-      routeColorById.set(r.id, r.color);
+    if (!map || styleVersion === 0 || !isMapStyleReady(map) || !routesVisible || !network) {
+      if (map) safeRemoveLayersAndSources(map, LBUS_ROUTE_LAYERS, [LBUS_ROUTES_SRC]);
+      return;
     }
 
-    class LondonBusNetworkCanvasOverlay extends google.maps.OverlayView {
-      private canvas: HTMLCanvasElement | null = null;
-      private listeners: google.maps.MapsEventListener[] = [];
-      private lastTopLeft: { x: number; y: number } | null = null;
-      private rafId: number | null = null;
+    const hasFilter = Boolean(filterRouteId);
+    upsertGeoJsonSource(map, LBUS_ROUTES_SRC, routesGeoJson);
 
-      onAdd() {
-        this.canvas = document.createElement('canvas');
-        this.canvas.style.position = 'absolute';
-        this.canvas.style.top = '0';
-        this.canvas.style.left = '0';
-        this.canvas.style.pointerEvents = 'none';
-        this.canvas.style.zIndex = '10';
-        this.canvas.setAttribute('aria-label', 'London Buses Network Canvas Overlay');
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-lbus-routes-bg',
+        type: 'line',
+        source: LBUS_ROUTES_SRC,
+        filter: hasFilter ? ['==', ['get', 'isActive'], 0] : ['>=', ['get', 'isActive'], 0],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': hasFilter ? '#DC241F' : ['get', 'color'],
+          'line-opacity': hasFilter
+            ? 0.14
+            : [
+                'case',
+                ['==', ['get', 'isSuperloop'], 1],
+                0.78,
+                ['==', ['get', 'isNight'], 1],
+                0.42,
+                0.48,
+              ],
+          'line-width': hasFilter
+            ? ['interpolate', ['linear'], ['zoom'], 9, 1.0, 12, 1.3]
+            : [
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                9,
+                ['case', ['==', ['get', 'isSuperloop'], 1], 2.0, 1.2],
+                11,
+                ['case', ['==', ['get', 'isSuperloop'], 1], 2.4, 1.6],
+                13.5,
+                ['case', ['==', ['get', 'isSuperloop'], 1], 3.4, 2.5],
+              ],
+        },
+      },
+      'slot-transit-routes'
+    );
 
-        const panes = this.getPanes();
-        panes?.overlayLayer.appendChild(this.canvas);
+    if (hasFilter) {
+      addLayerInSlot(
+        map,
+        {
+          id: 'bj-lbus-routes-active-casing',
+          type: 'line',
+          source: LBUS_ROUTES_SRC,
+          filter: ['==', ['get', 'isActive'], 1],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': 'rgba(255, 255, 255, 0.92)',
+            'line-width': ['interpolate', ['linear'], ['zoom'], 9, 5.8, 12, 6.8, 14, 7.6],
+          },
+        },
+        'slot-transit-routes'
+      );
 
-        const triggerDraw = () => {
-          if (this.rafId !== null) return;
-          this.rafId = window.requestAnimationFrame(() => {
-            this.rafId = null;
-            this.draw();
-          });
-        };
-
-        const clickListener = map.addListener('click', (e: google.maps.MapMouseEvent) => {
-          if (!propsRef.current.stopsVisible || !e.latLng || !this.lastTopLeft) return;
-          const projection = this.getProjection();
-          if (!projection) return;
-          const pt = projection.fromLatLngToDivPixel(e.latLng);
-          if (!pt) return;
-          const clickX = pt.x - this.lastTopLeft.x;
-          const clickY = pt.y - this.lastTopLeft.y;
-
-          const boxes = hitBoxesRef.current;
-          let best: StopHitBox | null = null;
-          let bestDist = Infinity;
-          for (let i = boxes.length - 1; i >= 0; i--) {
-            const b = boxes[i];
-            const d = Math.hypot(clickX - b.cx, clickY - b.cy);
-            if (d <= b.r && d < bestDist) {
-              bestDist = d;
-              best = b;
-            }
-          }
-          if (best) {
-            propsRef.current.onSelectStop?.(best.stop);
-          }
-        });
-
-        const moveListener = map.addListener('mousemove', (e: google.maps.MapMouseEvent) => {
-          if (!propsRef.current.stopsVisible || !e.latLng || !this.lastTopLeft) return;
-          const projection = this.getProjection();
-          if (!projection) return;
-          const pt = projection.fromLatLngToDivPixel(e.latLng);
-          if (!pt) return;
-          const mx = pt.x - this.lastTopLeft.x;
-          const my = pt.y - this.lastTopLeft.y;
-
-          let foundId: string | null = null;
-          const boxes = hitBoxesRef.current;
-          for (let i = boxes.length - 1; i >= 0; i--) {
-            const b = boxes[i];
-            if (Math.hypot(mx - b.cx, my - b.cy) <= b.r) {
-              foundId = b.stop.id;
-              break;
-            }
-          }
-          if (hoveredStopIdRef.current !== foundId) {
-            hoveredStopIdRef.current = foundId;
-            triggerDraw();
-          }
-        });
-
-        const boundsListener = map.addListener('bounds_changed', triggerDraw);
-        const dragListener = map.addListener('drag', triggerDraw);
-        this.listeners.push(clickListener, moveListener, boundsListener, dragListener);
-      }
-
-      draw() {
-        if (!this.canvas) return;
-        const {
-          routesVisible: showRoutes,
-          stopsVisible: showStops,
-          filterRouteId: activeRoute,
-          selectedStopId: selStopId,
-        } = propsRef.current;
-
-        if (!showRoutes && !showStops) {
-          this.canvas.style.display = 'none';
-          hitBoxesRef.current = [];
-          return;
-        }
-
-        const projection = this.getProjection();
-        const bounds = map.getBounds();
-        if (!projection || !bounds) return;
-
-        const ne = bounds.getNorthEast();
-        const sw = bounds.getSouthWest();
-        const neLat = ne.lat();
-        const neLng = ne.lng();
-        const swLat = sw.lat();
-        const swLng = sw.lng();
-
-        // Quick geographic cull outside Greater London
-        if (neLat < 51.18 || swLat > 51.80 || neLng < -0.65 || swLng > 0.45) {
-          this.canvas.style.display = 'none';
-          hitBoxesRef.current = [];
-          return;
-        }
-
-        const topLeft = projection.fromLatLngToDivPixel(new google.maps.LatLng(neLat, swLng));
-        const bottomRight = projection.fromLatLngToDivPixel(new google.maps.LatLng(swLat, neLng));
-        if (!topLeft || !bottomRight) return;
-
-        const width = Math.max(1, Math.round(bottomRight.x - topLeft.x));
-        const height = Math.max(1, Math.round(bottomRight.y - topLeft.y));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const maxSide = Math.max(width, height);
-        const renderScale =
-          maxSide * dpr > MAX_CANVAS_CSS_PX * 1.5
-            ? (MAX_CANVAS_CSS_PX * 1.5) / maxSide
-            : dpr;
-
-        this.lastTopLeft = { x: topLeft.x, y: topLeft.y };
-        this.canvas.style.display = 'block';
-        this.canvas.style.left = `${Math.round(topLeft.x)}px`;
-        this.canvas.style.top = `${Math.round(topLeft.y)}px`;
-        this.canvas.style.width = `${width}px`;
-        this.canvas.style.height = `${height}px`;
-
-        const targetW = Math.max(1, Math.round(width * renderScale));
-        const targetH = Math.max(1, Math.round(height * renderScale));
-        if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-          this.canvas.width = targetW;
-          this.canvas.height = targetH;
-        }
-
-        const ctx = this.canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
-        ctx.clearRect(0, 0, width, height);
-
-        const zoom = map.getZoom() ?? 11;
-        const padLat = Math.max(0.015, (neLat - swLat) * 0.08);
-        const padLng = Math.max(0.02, (neLng - swLng) * 0.08);
-        const vSouth = swLat - padLat;
-        const vNorth = neLat + padLat;
-        const vWest = swLng - padLng;
-        const vEast = neLng + padLng;
-
-        // 1. Draw London Bus Routes (batch by colour for high performance across 1,348 variants)
-        if (showRoutes) {
-          ctx.save();
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-
-          const step = zoom < 10.5 ? 3 : zoom < 12.2 ? 2 : 1;
-          const variants = network.variants;
-
-          if (activeRoute) {
-            // Subtle background network context
-            ctx.beginPath();
-            for (let vIdx = 0; vIdx < variants.length; vIdx++) {
-              const v = variants[vIdx];
-              if (v.routeId === activeRoute || v.direction !== 'outbound') continue;
-              const bb = v.bbox;
-              if (bb[1] < vSouth || bb[0] > vNorth || bb[3] < vWest || bb[2] > vEast) continue;
-              const pts = v.path;
-              for (let i = 0; i < pts.length; i += step) {
-                const divPt = projection.fromLatLngToDivPixel(
-                  new google.maps.LatLng(pts[i][0], pts[i][1])
-                );
-                if (!divPt) continue;
-                const x = divPt.x - topLeft.x;
-                const y = divPt.y - topLeft.y;
-                if (i === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-              }
-            }
-            ctx.strokeStyle = 'rgba(220, 36, 31, 0.14)';
-            ctx.lineWidth = zoom < 11 ? 1.0 : 1.3;
-            ctx.stroke();
-
-            // Highlighted selected route (outbound + inbound) with crisp white casing
-            const color = routeColorById.get(activeRoute) ?? '#DC241F';
-            const hlWidth = zoom < 11 ? 3.4 : zoom < 13 ? 4.2 : 5.2;
-            ctx.beginPath();
-            for (let vIdx = 0; vIdx < variants.length; vIdx++) {
-              const v = variants[vIdx];
-              if (v.routeId !== activeRoute) continue;
-              const pts = v.path;
-              for (let i = 0; i < pts.length; i++) {
-                const divPt = projection.fromLatLngToDivPixel(
-                  new google.maps.LatLng(pts[i][0], pts[i][1])
-                );
-                if (!divPt) continue;
-                const x = divPt.x - topLeft.x;
-                const y = divPt.y - topLeft.y;
-                if (i === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-              }
-            }
-            ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-            ctx.lineWidth = hlWidth + 2.4;
-            ctx.stroke();
-
-            ctx.strokeStyle = color;
-            ctx.lineWidth = hlWidth;
-            ctx.stroke();
-          } else {
-            // Draw outbound corridors batched by category colour (avoids doubling 1,348 lines)
-            const pathsByColor = new Map<string, Array<Array<[number, number]>>>();
-            for (let vIdx = 0; vIdx < variants.length; vIdx++) {
-              const v = variants[vIdx];
-              // At lower zooms, only render primary outbound corridor per route for crisp street clarity
-              if (zoom < 13.5 && v.direction !== 'outbound') continue;
-              const bb = v.bbox;
-              if (bb[1] < vSouth || bb[0] > vNorth || bb[3] < vWest || bb[2] > vEast) continue;
-              const color = routeColorById.get(v.routeId) ?? '#DC241F';
-              let bucket = pathsByColor.get(color);
-              if (!bucket) {
-                bucket = [];
-                pathsByColor.set(color, bucket);
-              }
-              bucket.push(v.path);
-            }
-
-            const baseLineW = zoom < 10.5 ? 1.15 : zoom < 12 ? 1.45 : zoom < 14 ? 2.0 : 2.6;
-            const drawOrder = ['#1D2951', '#B91C1C', '#DC241F', '#007229'];
-            for (const color of drawOrder) {
-              const segs = pathsByColor.get(color);
-              if (!segs || segs.length === 0) continue;
-              ctx.beginPath();
-              for (let s = 0; s < segs.length; s++) {
-                const pts = segs[s];
-                for (let i = 0; i < pts.length; i += step) {
-                  const divPt = projection.fromLatLngToDivPixel(
-                    new google.maps.LatLng(pts[i][0], pts[i][1])
-                  );
-                  if (!divPt) continue;
-                  const x = divPt.x - topLeft.x;
-                  const y = divPt.y - topLeft.y;
-                  if (i === 0) ctx.moveTo(x, y);
-                  else ctx.lineTo(x, y);
-                }
-              }
-              ctx.globalAlpha = color === '#007229' ? 0.78 : color === '#1D2951' ? 0.42 : 0.48;
-              ctx.strokeStyle = color;
-              ctx.lineWidth = color === '#007229' ? baseLineW + 0.8 : baseLineW;
-              ctx.stroke();
-            }
-          }
-          ctx.restore();
-        }
-
-        // 2. Draw TfL Bus Stops (20,046 stops with zoom-adaptive spatial grid culling)
-        const newHitBoxes: StopHitBox[] = [];
-        if (showStops) {
-          const hovId = hoveredStopIdRef.current;
-          const stops = network.stops;
-          const cellSize = zoom < 11.5 ? 14 : zoom < 13 ? 10 : zoom < 14.5 ? 6 : 0;
-          const occupied = cellSize > 0 ? new Set<number>() : null;
-          const showDetailed = zoom >= 14;
-          const showLabels = zoom >= 15.5;
-          const placedLabels: Array<[number, number, number, number]> = [];
-
-          // Draw regular stops first, selected/hovered on top
-          let selectedStopObj: { stop: LondonBusStopRecord; cx: number; cy: number } | null = null;
-          let hoveredStopObj: { stop: LondonBusStopRecord; cx: number; cy: number } | null = null;
-
-          ctx.save();
-          for (let i = 0; i < stops.length; i++) {
-            const st = stops[i];
-            if (st.lat < vSouth || st.lat > vNorth || st.lng < vWest || st.lng > vEast) continue;
-            if (activeRoute && !st.routes.includes(activeRoute)) continue;
-
-            const divPt = projection.fromLatLngToDivPixel(new google.maps.LatLng(st.lat, st.lng));
-            if (!divPt) continue;
-            const cx = divPt.x - topLeft.x;
-            const cy = divPt.y - topLeft.y;
-            if (cx < -16 || cx > width + 16 || cy < -16 || cy > height + 16) continue;
-
-            if (st.id === selStopId) {
-              selectedStopObj = { stop: st, cx, cy };
-              continue;
-            }
-            if (st.id === hovId) {
-              hoveredStopObj = { stop: st, cx, cy };
-              continue;
-            }
-
-            if (occupied && cellSize > 0) {
-              const gx = Math.floor(cx / cellSize);
-              const gy = Math.floor(cy / cellSize);
-              const key = (gx + 2048) * 8192 + (gy + 2048);
-              if (occupied.has(key)) continue;
-              occupied.add(key);
-            }
-
-            if (showDetailed) {
-              // TfL Bus Stop miniature red roundel marker
-              const r = zoom >= 15.5 ? 5.2 : 4.2;
-              ctx.beginPath();
-              ctx.arc(cx, cy, r + 1.2, 0, Math.PI * 2);
-              ctx.fillStyle = '#ffffff';
-              ctx.fill();
-
-              ctx.beginPath();
-              ctx.arc(cx, cy, r, 0, Math.PI * 2);
-              ctx.fillStyle = '#DC241F';
-              ctx.fill();
-
-              ctx.beginPath();
-              ctx.arc(cx, cy, r * 0.48, 0, Math.PI * 2);
-              ctx.fillStyle = '#ffffff';
-              ctx.fill();
-
-              ctx.fillStyle = '#DC241F';
-              ctx.fillRect(cx - r * 1.15, cy - 1.1, r * 2.3, 2.2);
-
-              if (showLabels) {
-                ctx.font = '600 9.5px Inter, system-ui, sans-serif';
-                const textW = ctx.measureText(st.name).width;
-                const lx = cx + r + 4;
-                const ly = cy + 3;
-                const box: [number, number, number, number] = [lx - 2, ly - 10, lx + textW + 2, ly + 3];
-                let collides = false;
-                for (let k = 0; k < placedLabels.length; k++) {
-                  const p = placedLabels[k];
-                  if (box[0] < p[2] && box[2] > p[0] && box[1] < p[3] && box[3] > p[1]) {
-                    collides = true;
-                    break;
-                  }
-                }
-                if (!collides) {
-                  placedLabels.push(box);
-                  ctx.lineWidth = 2.6;
-                  ctx.strokeStyle = 'rgba(255,255,255,0.94)';
-                  ctx.strokeText(st.name, lx, ly);
-                  ctx.fillStyle = '#1e293b';
-                  ctx.fillText(st.name, lx, ly);
-                }
-              }
-
-              newHitBoxes.push({ stop: st, cx, cy, r: 10 });
-            } else {
-              const r = zoom < 11.5 ? 2.0 : zoom < 13 ? 2.5 : 3.1;
-              ctx.beginPath();
-              ctx.arc(cx, cy, r, 0, Math.PI * 2);
-              ctx.fillStyle = '#DC241F';
-              ctx.fill();
-              if (zoom >= 12.5) {
-                ctx.strokeStyle = '#ffffff';
-                ctx.lineWidth = 0.9;
-                ctx.stroke();
-                newHitBoxes.push({ stop: st, cx, cy, r: 8 });
-              }
-            }
-          }
-
-          // Render hovered and selected stops prominently on top
-          const specials = [hoveredStopObj, selectedStopObj].filter(
-            (x): x is { stop: LondonBusStopRecord; cx: number; cy: number } => Boolean(x)
-          );
-          for (const item of specials) {
-            const { stop: st, cx, cy } = item;
-            const isSel = st.id === selStopId;
-            const r = isSel ? 7.2 : 6.2;
-
-            if (isSel) {
-              ctx.beginPath();
-              ctx.arc(cx, cy, r + 4.2, 0, Math.PI * 2);
-              ctx.fillStyle = 'rgba(6, 182, 212, 0.35)';
-              ctx.fill();
-            }
-
-            ctx.beginPath();
-            ctx.arc(cx, cy, r + 1.5, 0, Math.PI * 2);
-            ctx.fillStyle = '#ffffff';
-            ctx.fill();
-
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.fillStyle = '#DC241F';
-            ctx.fill();
-
-            ctx.beginPath();
-            ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2);
-            ctx.fillStyle = '#ffffff';
-            ctx.fill();
-
-            ctx.fillStyle = '#DC241F';
-            ctx.fillRect(cx - r * 1.2, cy - 1.4, r * 2.4, 2.8);
-
-            ctx.font = '700 11px Inter, system-ui, sans-serif';
-            const lx = cx + r + 6;
-            const ly = cy + 3.5;
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = 'rgba(255,255,255,0.95)';
-            ctx.strokeText(st.name, lx, ly);
-            ctx.fillStyle = isSel ? '#0e7490' : '#0f172a';
-            ctx.fillText(st.name, lx, ly);
-
-            newHitBoxes.push({ stop: st, cx, cy, r: 13 });
-          }
-          ctx.restore();
-        }
-        hitBoxesRef.current = newHitBoxes;
-      }
-
-      onRemove() {
-        if (this.rafId !== null) {
-          window.cancelAnimationFrame(this.rafId);
-          this.rafId = null;
-        }
-        for (const l of this.listeners) google.maps.event.removeListener(l);
-        this.listeners = [];
-        if (this.canvas && this.canvas.parentNode) {
-          this.canvas.parentNode.removeChild(this.canvas);
-        }
-        this.canvas = null;
-      }
+      addLayerInSlot(
+        map,
+        {
+          id: 'bj-lbus-routes-active-core',
+          type: 'line',
+          source: LBUS_ROUTES_SRC,
+          filter: ['==', ['get', 'isActive'], 1],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': ['get', 'color'],
+            'line-width': ['interpolate', ['linear'], ['zoom'], 9, 3.4, 12, 4.4, 14, 5.2],
+          },
+        },
+        'slot-transit-routes'
+      );
     }
-
-    const overlay = new LondonBusNetworkCanvasOverlay();
-    overlayRef.current = overlay;
-    overlay.setMap(map);
 
     return () => {
-      overlay.setMap(null);
-      overlayRef.current = null;
+      safeRemoveLayersAndSources(map, LBUS_ROUTE_LAYERS, [LBUS_ROUTES_SRC]);
     };
-  }, [map, mapsLib, network]);
+  }, [map, styleVersion, routesVisible, network, filterRouteId, routesGeoJson]);
 
+  // Mount GPU-native TfL Bus Stops layers (20,046 stops effortlessly rendered on GPU)
   useEffect(() => {
-    overlayRef.current?.draw();
-  }, [routesVisible, stopsVisible, filterRouteId, selectedStopId, network]);
+    if (!map || styleVersion === 0 || !isMapStyleReady(map) || !stopsVisible || !network) {
+      if (map) safeRemoveLayersAndSources(map, LBUS_STOP_LAYERS, [LBUS_STOPS_SRC]);
+      return;
+    }
+
+    upsertGeoJsonSource(map, LBUS_STOPS_SRC, stopsGeoJson);
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-lbus-stops-dot',
+        type: 'circle',
+        source: LBUS_STOPS_SRC,
+        minzoom: filterRouteId ? 8.5 : 9.8,
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 9.8, 1.8, 12, 2.8, 14, 4.4, 15.5, 5.4],
+          'circle-color': '#DC241F',
+          'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11.2, 0, 12.2, 1.0, 14, 1.6],
+          'circle-stroke-color': '#ffffff',
+        },
+      },
+      'slot-stops'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-lbus-stops-sel-halo',
+        type: 'circle',
+        source: LBUS_STOPS_SRC,
+        filter: ['==', ['get', 'isSelected'], 1],
+        paint: {
+          'circle-radius': 11.5,
+          'circle-color': 'rgba(6, 182, 212, 0.35)',
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#06b6d4',
+        },
+      },
+      'slot-stops'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-lbus-stops-sel-core',
+        type: 'circle',
+        source: LBUS_STOPS_SRC,
+        filter: ['==', ['get', 'isSelected'], 1],
+        paint: {
+          'circle-radius': 7.2,
+          'circle-color': '#DC241F',
+          'circle-stroke-width': 2.2,
+          'circle-stroke-color': '#ffffff',
+        },
+      },
+      'slot-stops'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-lbus-stops-labels',
+        type: 'symbol',
+        source: LBUS_STOPS_SRC,
+        minzoom: 14.2,
+        layout: {
+          'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': ['case', ['==', ['get', 'isSelected'], 1], 11, 9.5],
+          'text-offset': [0.85, 0],
+          'text-anchor': 'left',
+          'text-max-width': 11,
+          'text-optional': true,
+        },
+        paint: {
+          'text-color': ['case', ['==', ['get', 'isSelected'], 1], '#0e7490', '#1e293b'],
+          'text-halo-color': 'rgba(255, 255, 255, 0.94)',
+          'text-halo-width': 1.5,
+        },
+      },
+      'slot-stops'
+    );
+
+    const handleClick = (e: MapMouseEvent) => {
+      if (!map.getLayer('bj-lbus-stops-dot')) return;
+      const bbox: [[number, number], [number, number]] = [
+        [e.point.x - 9, e.point.y - 9],
+        [e.point.x + 9, e.point.y + 9],
+      ];
+      const features = map.queryRenderedFeatures(bbox, {
+        layers: ['bj-lbus-stops-dot'],
+      });
+      if (!features || features.length === 0) return;
+      const stId = String(features[0].properties?.id ?? '');
+      const st = stopByIdRef.current.get(stId);
+      if (st) {
+        markMapClickConsumed(e.originalEvent);
+        onSelectStopRef.current?.(st);
+      }
+    };
+
+    const handleMove = (e: MapMouseEvent) => {
+      if (!map.getLayer('bj-lbus-stops-dot')) return;
+      const bbox: [[number, number], [number, number]] = [
+        [e.point.x - 7, e.point.y - 7],
+        [e.point.x + 7, e.point.y + 7],
+      ];
+      const features = map.queryRenderedFeatures(bbox, {
+        layers: ['bj-lbus-stops-dot'],
+      });
+      map.getCanvas().style.cursor = features.length > 0 ? 'pointer' : '';
+    };
+
+    map.on('click', handleClick);
+    map.on('mousemove', handleMove);
+
+    return () => {
+      map.off('click', handleClick);
+      map.off('mousemove', handleMove);
+      if (map.getCanvas()) map.getCanvas().style.cursor = '';
+      safeRemoveLayersAndSources(map, LBUS_STOP_LAYERS, [LBUS_STOPS_SRC]);
+    };
+  }, [map, styleVersion, stopsVisible, network, filterRouteId, stopsGeoJson]);
 
   return null;
 };
@@ -594,7 +427,6 @@ function drawLondonBusSymbol(
   ctx.translate(cx, cy);
 
   if (showLabel) {
-    // Crisp upright route-numbered TfL bus badge at neighbourhood/street zoom or when selected
     const w = Math.max(22, routeName.length >= 4 ? 30 * scale : 24 * scale);
     const h = Math.max(14, 15.5 * scale);
     const r = 4;
@@ -614,7 +446,6 @@ function drawLondonBusSymbol(
       ctx.stroke();
     }
 
-    // Directional heading pointer tick behind the badge
     const rad = ((bearingDeg - 90) * Math.PI) / 180;
     const tipDist = Math.max(w, h) * 0.52 + 4.5;
     const tipX = Math.cos(rad) * tipDist;
@@ -627,7 +458,6 @@ function drawLondonBusSymbol(
     ctx.fillStyle = isSelected ? '#0891b2' : fillColor;
     ctx.fill();
 
-    // Bus badge body
     ctx.beginPath();
     ctx.roundRect(-w / 2, -h / 2, w, h, r);
     ctx.fillStyle = isSelected ? '#0891b2' : fillColor;
@@ -636,14 +466,12 @@ function drawLondonBusSymbol(
     ctx.lineWidth = isSelected ? 2 : 1.3;
     ctx.stroke();
 
-    // Route number text
     ctx.font = `800 ${Math.max(8, Math.round(9.2 * scale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(routeName, 0, 0.5);
   } else {
-    // Compact oriented TfL double-decker capsule at city-wide zoom (handles 5,300+ simultaneous buses effortlessly)
     ctx.rotate((bearingDeg * Math.PI) / 180);
     const w = Math.max(5.2, 6.2 * scale);
     const len = Math.max(9.2, 11.4 * scale);
@@ -664,7 +492,6 @@ function drawLondonBusSymbol(
     ctx.lineWidth = 1.05;
     ctx.stroke();
 
-    // Front windscreen bar
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(-w * 0.34, -len / 2 + 1.2, w * 0.68, Math.max(1.6, len * 0.2));
   }
@@ -684,8 +511,8 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
   onCountsUpdate,
   onMetaLoaded,
 }) => {
-  const map = useMap();
-  const mapsLib = useMapsLibrary('maps');
+  const { map, styleVersion } = useMapContext();
+  const { canvasRef, syncCanvasSize } = useMapCanvasOverlay(15, visible);
 
   const workerRef = useRef<Worker | null>(null);
   const [workerReady, setWorkerReady] = useState(false);
@@ -697,7 +524,6 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
   const [selectedBusFromWorker, setSelectedBusFromWorker] =
     useState<SimulatedLondonBusState | null>(null);
 
-  // Main-thread fallback state (only used if Web Workers unavailable)
   const [fallbackNetwork, setFallbackNetwork] = useState<LondonBusNetworkDataset | null>(null);
   const [fallbackSchedule, setFallbackSchedule] = useState<LondonBusScheduleDataset | null>(null);
   const fallbackCumRef = useRef<Float64Array[]>([]);
@@ -705,7 +531,6 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
   const fallbackStopsByIdRef = useRef<Map<string, LondonBusStopRecord>>(new Map());
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const overlayRef = useRef<google.maps.OverlayView | null>(null);
   const hitBoxesRef = useRef<BusHitBox[]>([]);
   const hoveredTripIdRef = useRef<string | null>(null);
   const lastCountsNotifyMsRef = useRef<number>(0);
@@ -715,11 +540,7 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
     vis: false,
     filter: '',
   });
-
-  // Selected bus curved route highlight polylines
-  const selCasingRef = useRef<google.maps.Polyline | null>(null);
-  const selCompletedRef = useRef<google.maps.Polyline | null>(null);
-  const selRemainingRef = useRef<google.maps.Polyline | null>(null);
+  const drawRef = useRef<(() => void) | null>(null);
 
   const propsRef = useRef({
     visible,
@@ -752,7 +573,7 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
 
   const lastSelectedNotifyMsRef = useRef<number>(0);
 
-  // Lazy-spawn dedicated London Bus worker ONLY when visible is enabled (StrictMode-safe)
+  // Lazy-spawn dedicated London Bus worker ONLY when visible is enabled
   useEffect(() => {
     if (!visible) return;
     if (workerMode === 'fallback') return;
@@ -837,9 +658,7 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
           );
         }
 
-        if (overlayRef.current) {
-          overlayRef.current.draw();
-        }
+        drawRef.current?.();
 
         if (pendingEvalRef.current) {
           const nextReq = pendingEvalRef.current;
@@ -915,15 +734,17 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
     if (map && propsRef.current.visible) {
       const b = map.getBounds();
       if (b) {
-        const ne = b.getNorthEast();
-        const sw = b.getSouthWest();
-        const padLat = Math.max(0.015, (ne.lat() - sw.lat()) * 0.12);
-        const padLng = Math.max(0.02, (ne.lng() - sw.lng()) * 0.12);
+        const neLat = b.getNorth();
+        const neLng = b.getEast();
+        const swLat = b.getSouth();
+        const swLng = b.getWest();
+        const padLat = Math.max(0.015, (neLat - swLat) * 0.12);
+        const padLng = Math.max(0.02, (neLng - swLng) * 0.12);
         boundsPayload = {
-          south: sw.lat() - padLat,
-          north: ne.lat() + padLat,
-          west: sw.lng() - padLng,
-          east: ne.lng() + padLng,
+          south: swLat - padLat,
+          north: neLat + padLat,
+          west: swLng - padLng,
+          east: neLng + padLng,
         };
       }
     }
@@ -947,19 +768,10 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
     }
   };
 
-  // Highlight selected London Bus curved street route polyline
+  // Highlight selected London Bus curved street route using native GPU MapLibre layers
   useEffect(() => {
-    const clearSelected = () => {
-      selCasingRef.current?.setMap(null);
-      selCasingRef.current = null;
-      selCompletedRef.current?.setMap(null);
-      selCompletedRef.current = null;
-      selRemainingRef.current?.setMap(null);
-      selRemainingRef.current = null;
-    };
-
-    if (!map || !mapsLib || !visible || !selectedTripId) {
-      clearSelected();
+    if (!map || styleVersion === 0 || !isMapStyleReady(map) || !visible || !selectedTripId) {
+      if (map) safeRemoveLayersAndSources(map, LBUS_SEL_ROUTE_LAYERS, [LBUS_SEL_ROUTE_SRC]);
       return;
     }
 
@@ -990,7 +802,7 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
     }
 
     if (!bus || bus.path.length < 2) {
-      clearSelected();
+      safeRemoveLayersAndSources(map, LBUS_SEL_ROUTE_LAYERS, [LBUS_SEL_ROUTE_SRC]);
       return;
     }
 
@@ -998,65 +810,81 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
       0,
       Math.min(bus.path.length - 1, Math.round(bus.progress01 * (bus.path.length - 1)))
     );
-    const busPt = { lat: bus.lat, lng: bus.lng };
-    const fullCoords = bus.path.map(([lat, lng]) => ({ lat, lng }));
+    const busPt: [number, number] = [bus.lng, bus.lat];
+    const fullCoords = bus.path.map(([lat, lng]) => [lng, lat]);
     const completedCoords = [
-      ...bus.path.slice(0, splitIdx + 1).map(([lat, lng]) => ({ lat, lng })),
+      ...bus.path.slice(0, splitIdx + 1).map(([lat, lng]) => [lng, lat]),
       busPt,
     ];
     const remainingCoords = [
       busPt,
-      ...bus.path.slice(splitIdx).map(([lat, lng]) => ({ lat, lng })),
+      ...bus.path.slice(splitIdx).map(([lat, lng]) => [lng, lat]),
     ];
 
-    if (!selCasingRef.current) {
-      selCasingRef.current = new google.maps.Polyline({
-        path: fullCoords,
-        geodesic: false,
-        strokeColor: '#ffffff',
-        strokeOpacity: 0.9,
-        strokeWeight: 7.2,
-        zIndex: 9975,
-        map,
-      });
-    } else {
-      selCasingRef.current.setPath(fullCoords);
-      selCasingRef.current.setMap(map);
-    }
+    const routeFc: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { kind: 'casing' },
+          geometry: { type: 'LineString', coordinates: fullCoords },
+        },
+        {
+          type: 'Feature',
+          properties: { kind: 'completed' },
+          geometry: { type: 'LineString', coordinates: completedCoords },
+        },
+        {
+          type: 'Feature',
+          properties: { kind: 'remaining', color: bus.color },
+          geometry: { type: 'LineString', coordinates: remainingCoords },
+        },
+      ],
+    };
 
-    if (!selCompletedRef.current) {
-      selCompletedRef.current = new google.maps.Polyline({
-        path: completedCoords,
-        geodesic: false,
-        strokeColor: '#64748b',
-        strokeOpacity: 0.55,
-        strokeWeight: 3.8,
-        zIndex: 9976,
-        map,
-      });
-    } else {
-      selCompletedRef.current.setPath(completedCoords);
-      selCompletedRef.current.setMap(map);
-    }
+    upsertGeoJsonSource(map, LBUS_SEL_ROUTE_SRC, routeFc);
 
-    if (!selRemainingRef.current) {
-      selRemainingRef.current = new google.maps.Polyline({
-        path: remainingCoords,
-        geodesic: false,
-        strokeColor: bus.color,
-        strokeOpacity: 1,
-        strokeWeight: 4.8,
-        zIndex: 9977,
-        map,
-      });
-    } else {
-      selRemainingRef.current.setOptions({ strokeColor: bus.color });
-      selRemainingRef.current.setPath(remainingCoords);
-      selRemainingRef.current.setMap(map);
-    }
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-lbus-sel-casing',
+        type: 'line',
+        source: LBUS_SEL_ROUTE_SRC,
+        filter: ['==', ['get', 'kind'], 'casing'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-opacity': 0.9, 'line-width': 7.2 },
+      },
+      'slot-selected-routes'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-lbus-sel-completed',
+        type: 'line',
+        source: LBUS_SEL_ROUTE_SRC,
+        filter: ['==', ['get', 'kind'], 'completed'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#64748b', 'line-opacity': 0.55, 'line-width': 3.8 },
+      },
+      'slot-selected-routes'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-lbus-sel-remaining',
+        type: 'line',
+        source: LBUS_SEL_ROUTE_SRC,
+        filter: ['==', ['get', 'kind'], 'remaining'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': ['get', 'color'], 'line-opacity': 1, 'line-width': 4.8 },
+      },
+      'slot-selected-routes'
+    );
   }, [
     map,
-    mapsLib,
+    styleVersion,
     visible,
     selectedTripId,
     simTimeSec,
@@ -1066,364 +894,302 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
     fallbackSchedule,
   ]);
 
-  // Setup Google Maps Canvas OverlayView
   useEffect(() => {
-    if (!map || !mapsLib) return;
+    return () => {
+      if (map) safeRemoveLayersAndSources(map, LBUS_SEL_ROUTE_LAYERS, [LBUS_SEL_ROUTE_SRC]);
+    };
+  }, [map]);
 
-    class LondonBusSimCanvasOverlay extends google.maps.OverlayView {
-      private canvas: HTMLCanvasElement | null = null;
-      private listeners: google.maps.MapsEventListener[] = [];
-      private lastTopLeft: { x: number; y: number } | null = null;
-      private rafId: number | null = null;
+  // Setup MapLibre 60fps Canvas 2D bus simulation overlay
+  useEffect(() => {
+    if (!map) return;
 
-      onAdd() {
-        this.canvas = document.createElement('canvas');
-        this.canvas.style.position = 'absolute';
-        this.canvas.style.top = '0';
-        this.canvas.style.left = '0';
-        this.canvas.style.pointerEvents = 'none';
-        this.canvas.style.willChange = 'transform';
-        this.canvas.style.zIndex = '15';
-        this.canvas.setAttribute('aria-label', 'London Buses Timetable Simulation Overlay');
+    let rafId: number | null = null;
 
-        const panes = this.getPanes();
-        panes?.overlayLayer.appendChild(this.canvas);
+    const draw = () => {
+      const canvas = canvasRef.current;
+      const {
+        visible: isVis,
+        filterRouteId: routeFilter,
+        workerMode: mode,
+        workerReady: isReady,
+      } = propsRef.current;
 
-        const clickListener = map.addListener('click', (e: google.maps.MapMouseEvent) => {
-          if (!propsRef.current.visible || !e.latLng || !this.lastTopLeft) return;
-          const projection = this.getProjection();
-          if (!projection) return;
-          const clickPx = projection.fromLatLngToDivPixel(e.latLng);
-          if (!clickPx) return;
-          const clickX = clickPx.x - this.lastTopLeft.x;
-          const clickY = clickPx.y - this.lastTopLeft.y;
-
-          const boxes = hitBoxesRef.current;
-          let clicked: BusHitBox | null = null;
-          for (let i = boxes.length - 1; i >= 0; i--) {
-            const b = boxes[i];
-            if (
-              clickX >= b.cx - b.halfW &&
-              clickX <= b.cx + b.halfW &&
-              clickY >= b.cy - b.halfH &&
-              clickY <= b.cy + b.halfH
-            ) {
-              clicked = b;
-              break;
-            }
-          }
-          if (!clicked) return;
-
-          if (clicked.bus) {
-            propsRef.current.onSelectBus(clicked.bus);
-          } else if (workerRef.current && propsRef.current.workerReady) {
-            workerRef.current.postMessage({
-              type: 'inspect',
-              reqId: ++reqIdRef.current,
-              tripId: clicked.tripId,
-              simTimeSec: propsRef.current.simTimeSec,
-            } satisfies LondonBusWorkerRequest);
-          }
-        });
-
-        const moveListener = map.addListener('mousemove', (e: google.maps.MapMouseEvent) => {
-          if (!propsRef.current.visible || !e.latLng || !this.lastTopLeft) return;
-          const projection = this.getProjection();
-          if (!projection) return;
-          const movePx = projection.fromLatLngToDivPixel(e.latLng);
-          if (!movePx) return;
-          const mx = movePx.x - this.lastTopLeft.x;
-          const my = movePx.y - this.lastTopLeft.y;
-
-          let foundId: string | null = null;
-          const boxes = hitBoxesRef.current;
-          for (let i = boxes.length - 1; i >= 0; i--) {
-            const b = boxes[i];
-            if (
-              mx >= b.cx - b.halfW &&
-              mx <= b.cx + b.halfW &&
-              my >= b.cy - b.halfH &&
-              my <= b.cy + b.halfH
-            ) {
-              foundId = b.tripId;
-              break;
-            }
-          }
-          if (hoveredTripIdRef.current !== foundId) {
-            hoveredTripIdRef.current = foundId;
-          }
-        });
-
-        const triggerDraw = () => {
-          if (this.rafId !== null) return;
-          this.rafId = window.requestAnimationFrame(() => {
-            this.rafId = null;
-            this.draw();
-            if (propsRef.current.workerMode === 'worker' && propsRef.current.workerReady) {
-              requestWorkerEvaluate.current();
-            }
-          });
-        };
-
-        const boundsListener = map.addListener('bounds_changed', triggerDraw);
-        const dragListener = map.addListener('drag', triggerDraw);
-        this.listeners.push(clickListener, moveListener, boundsListener, dragListener);
+      if (!isVis || !canvas) {
+        if (canvas) {
+          const ctx = canvas.getContext('2d');
+          ctx?.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        hitBoxesRef.current = [];
+        return;
       }
 
-      draw() {
-        if (!this.canvas) return;
-        const {
-          visible: isVis,
-          filterRouteId: routeFilter,
-          workerMode: mode,
-          workerReady: isReady,
-        } = propsRef.current;
+      const sized = syncCanvasSize();
+      const bounds = map.getBounds();
+      if (!sized || !bounds) return;
 
-        if (!isVis) {
-          const ctx = this.canvas.getContext('2d');
-          if (ctx) ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-          hitBoxesRef.current = [];
-          this.canvas.style.display = 'none';
-          return;
-        }
+      const { width, height, dpr } = sized;
+      const neLat = bounds.getNorth();
+      const neLng = bounds.getEast();
+      const swLat = bounds.getSouth();
+      const swLng = bounds.getWest();
 
-        const projection = this.getProjection();
-        const bounds = map.getBounds();
-        if (!projection || !bounds) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
 
-        const ne = bounds.getNorthEast();
-        const sw = bounds.getSouthWest();
-        const neLat = ne.lat();
-        const neLng = ne.lng();
-        const swLat = sw.lat();
-        const swLng = sw.lng();
+      // Cull when viewport is completely outside Greater London
+      if (neLat < 51.18 || swLat > 51.80 || neLng < -0.65 || swLng > 0.45) {
+        hitBoxesRef.current = [];
+        return;
+      }
 
-        // Hide canvas when viewport is completely outside Greater London
-        if (neLat < 51.18 || swLat > 51.80 || neLng < -0.65 || swLng > 0.45) {
-          this.canvas.style.display = 'none';
+      const selId = propsRef.current.selectedTripId;
+      const hovId = hoveredTripIdRef.current;
+      const zoom = map.getZoom();
+      const scale = zoom < 9.5 ? 0.78 : zoom < 11.5 ? 0.9 : zoom > 13.5 ? 1.1 : 1.0;
+
+      if (mode === 'worker') {
+        if (!isReady) {
           hitBoxesRef.current = [];
           return;
         }
 
-        const topLeft = projection.fromLatLngToDivPixel(new google.maps.LatLng(neLat, swLng));
-        const bottomRight = projection.fromLatLngToDivPixel(new google.maps.LatLng(swLat, neLng));
-        if (!topLeft || !bottomRight) return;
+        const buses = latestWorkerBusesRef.current;
+        const ordered = [...buses].sort((a, b) => {
+          const ra = a.tripId === selId ? 3 : a.tripId === hovId ? 2 : 1;
+          const rb = b.tripId === selId ? 3 : b.tripId === hovId ? 2 : 1;
+          return ra - rb;
+        });
 
-        const width = Math.max(1, Math.round(bottomRight.x - topLeft.x));
-        const height = Math.max(1, Math.round(bottomRight.y - topLeft.y));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const maxSide = Math.max(width, height);
-        const renderScale =
-          maxSide * dpr > MAX_CANVAS_CSS_PX * 1.5
-            ? (MAX_CANVAS_CSS_PX * 1.5) / maxSide
-            : dpr;
-
-        this.lastTopLeft = { x: topLeft.x, y: topLeft.y };
-        this.canvas.style.display = 'block';
-        this.canvas.style.left = `${Math.round(topLeft.x)}px`;
-        this.canvas.style.top = `${Math.round(topLeft.y)}px`;
-        this.canvas.style.width = `${width}px`;
-        this.canvas.style.height = `${height}px`;
-
-        const targetW = Math.max(1, Math.round(width * renderScale));
-        const targetH = Math.max(1, Math.round(height * renderScale));
-        if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-          this.canvas.width = targetW;
-          this.canvas.height = targetH;
-        }
-
-        const ctx = this.canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
-        ctx.clearRect(0, 0, width, height);
-
-        const selId = propsRef.current.selectedTripId;
-        const hovId = hoveredTripIdRef.current;
-        const zoom = map.getZoom() ?? 11;
-        const scale = zoom < 10.5 ? 0.78 : zoom < 12.5 ? 0.9 : zoom > 14.5 ? 1.1 : 1.0;
-
-        if (mode === 'worker') {
-          if (!isReady) {
-            hitBoxesRef.current = [];
-            return;
-          }
-
-          const buses = latestWorkerBusesRef.current;
-          const ordered = [...buses].sort((a, b) => {
-            const ra = a.tripId === selId ? 3 : a.tripId === hovId ? 2 : 1;
-            const rb = b.tripId === selId ? 3 : b.tripId === hovId ? 2 : 1;
-            return ra - rb;
-          });
-
-          const newHitBoxes: BusHitBox[] = [];
-          for (let i = 0; i < ordered.length; i++) {
-            const bus = ordered[i];
-            const divPt = projection.fromLatLngToDivPixel(
-              new google.maps.LatLng(bus.lat, bus.lng)
-            );
-            if (!divPt) continue;
-            const cx = divPt.x - topLeft.x;
-            const cy = divPt.y - topLeft.y;
-            if (cx < -32 || cx > width + 32 || cy < -32 || cy > height + 32) continue;
-
-            const isSelected = bus.tripId === selId;
-            const isHovered = bus.tripId === hovId;
-            const showLabel =
-              zoom >= 13.4 || Boolean(routeFilter) || isSelected || isHovered;
-            const busScale = scale * (isSelected ? 1.2 : isHovered ? 1.1 : 1.0);
-
-            drawLondonBusSymbol(
-              ctx,
-              cx,
-              cy,
-              bus.bearingDeg,
-              busScale,
-              bus.color,
-              bus.routeName,
-              isSelected,
-              isHovered,
-              propsRef.current.showStationFlash && bus.isDwelling,
-              showLabel
-            );
-
-            const hitR = showLabel ? Math.max(14, 15 * busScale) : Math.max(8, 8 * busScale);
-            newHitBoxes.push({
-              tripId: bus.tripId,
-              cx,
-              cy,
-              halfW: hitR,
-              halfH: hitR,
-            });
-          }
-
-          hitBoxesRef.current = newHitBoxes;
-          return;
-        }
-
-        // Main-thread fallback path
-        if (!fallbackNetwork || !fallbackSchedule) {
-          hitBoxesRef.current = [];
-          return;
-        }
-
-        const tSec = propsRef.current.simTimeSec;
-        const padLat = Math.max(0.015, (neLat - swLat) * 0.12);
-        const padLng = Math.max(0.02, (neLng - swLng) * 0.12);
-        const vSouth = swLat - padLat;
-        const vNorth = neLat + padLat;
-        const vWest = swLng - padLng;
-        const vEast = neLng + padLng;
-
-        const byRoute: Record<string, number> = {};
-        let totalActiveLondon = 0;
         const newHitBoxes: BusHitBox[] = [];
-
-        const trips = fallbackSchedule.trips;
-        const variants = fallbackNetwork.variants;
-        const rMap = fallbackRoutesByIdRef.current;
-        const sMap = fallbackStopsByIdRef.current;
-        const cums = fallbackCumRef.current;
-
-        for (let i = 0; i < trips.length; i++) {
-          const tr = trips[i];
-          if (tSec < tr[3] || tSec > tr[4]) continue;
-          const rId = tr[1];
-          byRoute[rId] = (byRoute[rId] || 0) + 1;
-          if (routeFilter && rId !== routeFilter) continue;
-          totalActiveLondon++;
-
-          const variant = variants[tr[2]];
-          const route = rMap.get(rId);
-          const cum = cums[tr[2]];
-          if (!variant || !route || !cum) continue;
-
-          const bb = variant.bbox;
-          if (bb[1] < vSouth || bb[0] > vNorth || bb[3] < vWest || bb[2] > vEast) continue;
-
-          const pos = evaluateLondonBusPosition(tr, variant, route, cum, tSec);
-          if (!pos) continue;
-          if (pos.lat < vSouth || pos.lat > vNorth || pos.lng < vWest || pos.lng > vEast) continue;
-
-          const divPt = projection.fromLatLngToDivPixel(new google.maps.LatLng(pos.lat, pos.lng));
-          if (!divPt) continue;
-          const cx = divPt.x - topLeft.x;
-          const cy = divPt.y - topLeft.y;
+        for (let i = 0; i < ordered.length; i++) {
+          const bus = ordered[i];
+          const pt = map.project([bus.lng, bus.lat]);
+          const cx = pt.x;
+          const cy = pt.y;
           if (cx < -32 || cx > width + 32 || cy < -32 || cy > height + 32) continue;
 
-          const tripId = `lbus:${tr[0]}`;
-          const isSelected = tripId === selId;
-          const isHovered = tripId === hovId;
-          const showLabel = zoom >= 13.4 || Boolean(routeFilter) || isSelected || isHovered;
+          const isSelected = bus.tripId === selId;
+          const isHovered = bus.tripId === hovId;
+          const showLabel = zoom >= 12.4 || Boolean(routeFilter) || isSelected || isHovered;
           const busScale = scale * (isSelected ? 1.2 : isHovered ? 1.1 : 1.0);
 
           drawLondonBusSymbol(
             ctx,
             cx,
             cy,
-            pos.bearingDeg,
+            bus.bearingDeg,
             busScale,
-            route.color,
-            route.name,
+            bus.color,
+            bus.routeName,
             isSelected,
             isHovered,
-            propsRef.current.showStationFlash && pos.isDwelling,
+            propsRef.current.showStationFlash && bus.isDwelling,
             showLabel
           );
 
-          const fullBus = buildFullLondonBusState(tr, variant, route, sMap, cum, tSec);
           const hitR = showLabel ? Math.max(14, 15 * busScale) : Math.max(8, 8 * busScale);
           newHitBoxes.push({
-            tripId,
+            tripId: bus.tripId,
             cx,
             cy,
             halfW: hitR,
             halfH: hitR,
-            bus: fullBus ?? undefined,
           });
         }
 
         hitBoxesRef.current = newHitBoxes;
-        const now = performance.now();
-        if (now - lastCountsNotifyMsRef.current >= 180) {
-          lastCountsNotifyMsRef.current = now;
-          propsRef.current.onCountsUpdate?.(
-            totalActiveLondon,
-            newHitBoxes.length,
-            trips.length,
-            byRoute
-          );
-        }
+        return;
       }
 
-      onRemove() {
-        if (this.rafId !== null) {
-          window.cancelAnimationFrame(this.rafId);
-          this.rafId = null;
-        }
-        for (const l of this.listeners) google.maps.event.removeListener(l);
-        this.listeners = [];
-        if (this.canvas && this.canvas.parentNode) {
-          this.canvas.parentNode.removeChild(this.canvas);
-        }
-        this.canvas = null;
-        selCasingRef.current?.setMap(null);
-        selCasingRef.current = null;
-        selCompletedRef.current?.setMap(null);
-        selCompletedRef.current = null;
-        selRemainingRef.current?.setMap(null);
-        selRemainingRef.current = null;
+      // Main-thread fallback path
+      if (!fallbackNetwork || !fallbackSchedule) {
+        hitBoxesRef.current = [];
+        return;
       }
-    }
 
-    const overlay = new LondonBusSimCanvasOverlay();
-    overlayRef.current = overlay;
-    overlay.setMap(map);
+      const tSec = propsRef.current.simTimeSec;
+      const padLat = Math.max(0.015, (neLat - swLat) * 0.12);
+      const padLng = Math.max(0.02, (neLng - swLng) * 0.12);
+      const vSouth = swLat - padLat;
+      const vNorth = neLat + padLat;
+      const vWest = swLng - padLng;
+      const vEast = neLng + padLng;
+
+      const byRoute: Record<string, number> = {};
+      let totalActiveLondon = 0;
+      const newHitBoxes: BusHitBox[] = [];
+
+      const trips = fallbackSchedule.trips;
+      const variants = fallbackNetwork.variants;
+      const rMap = fallbackRoutesByIdRef.current;
+      const sMap = fallbackStopsByIdRef.current;
+      const cums = fallbackCumRef.current;
+
+      for (let i = 0; i < trips.length; i++) {
+        const tr = trips[i];
+        if (tSec < tr[3] || tSec > tr[4]) continue;
+        const rId = tr[1];
+        byRoute[rId] = (byRoute[rId] || 0) + 1;
+        if (routeFilter && rId !== routeFilter) continue;
+        totalActiveLondon++;
+
+        const variant = variants[tr[2]];
+        const route = rMap.get(rId);
+        const cum = cums[tr[2]];
+        if (!variant || !route || !cum) continue;
+
+        const bb = variant.bbox;
+        if (bb[1] < vSouth || bb[0] > vNorth || bb[3] < vWest || bb[2] > vEast) continue;
+
+        const pos = evaluateLondonBusPosition(tr, variant, route, cum, tSec);
+        if (!pos) continue;
+        if (pos.lat < vSouth || pos.lat > vNorth || pos.lng < vWest || pos.lng > vEast) continue;
+
+        const pt = map.project([pos.lng, pos.lat]);
+        const cx = pt.x;
+        const cy = pt.y;
+        if (cx < -32 || cx > width + 32 || cy < -32 || cy > height + 32) continue;
+
+        const tripId = `lbus:${tr[0]}`;
+        const isSelected = tripId === selId;
+        const isHovered = tripId === hovId;
+        const showLabel = zoom >= 12.4 || Boolean(routeFilter) || isSelected || isHovered;
+        const busScale = scale * (isSelected ? 1.2 : isHovered ? 1.1 : 1.0);
+
+        drawLondonBusSymbol(
+          ctx,
+          cx,
+          cy,
+          pos.bearingDeg,
+          busScale,
+          route.color,
+          route.name,
+          isSelected,
+          isHovered,
+          propsRef.current.showStationFlash && pos.isDwelling,
+          showLabel
+        );
+
+        const fullBus = buildFullLondonBusState(tr, variant, route, sMap, cum, tSec);
+        const hitR = showLabel ? Math.max(14, 15 * busScale) : Math.max(8, 8 * busScale);
+        newHitBoxes.push({
+          tripId,
+          cx,
+          cy,
+          halfW: hitR,
+          halfH: hitR,
+          bus: fullBus ?? undefined,
+        });
+      }
+
+      hitBoxesRef.current = newHitBoxes;
+      const now = performance.now();
+      if (now - lastCountsNotifyMsRef.current >= 180) {
+        lastCountsNotifyMsRef.current = now;
+        propsRef.current.onCountsUpdate?.(
+          totalActiveLondon,
+          newHitBoxes.length,
+          trips.length,
+          byRoute
+        );
+      }
+    };
+
+    drawRef.current = draw;
+
+    const triggerDrawAndEval = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        draw();
+        if (propsRef.current.workerMode === 'worker' && propsRef.current.workerReady) {
+          requestWorkerEvaluate.current();
+        }
+      });
+    };
+
+    const handleClick = (e: MapMouseEvent) => {
+      if (!propsRef.current.visible) return;
+      const clickX = e.point.x;
+      const clickY = e.point.y;
+
+      const boxes = hitBoxesRef.current;
+      let clicked: BusHitBox | null = null;
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const b = boxes[i];
+        if (
+          clickX >= b.cx - b.halfW &&
+          clickX <= b.cx + b.halfW &&
+          clickY >= b.cy - b.halfH &&
+          clickY <= b.cy + b.halfH
+        ) {
+          clicked = b;
+          break;
+        }
+      }
+      if (!clicked) return;
+
+      markMapClickConsumed(e.originalEvent);
+      if (clicked.bus) {
+        propsRef.current.onSelectBus(clicked.bus);
+      } else if (workerRef.current && propsRef.current.workerReady) {
+        workerRef.current.postMessage({
+          type: 'inspect',
+          reqId: ++reqIdRef.current,
+          tripId: clicked.tripId,
+          simTimeSec: propsRef.current.simTimeSec,
+        } satisfies LondonBusWorkerRequest);
+      }
+    };
+
+    const handleMove = (e: MapMouseEvent) => {
+      if (!propsRef.current.visible) return;
+      const mx = e.point.x;
+      const my = e.point.y;
+
+      let foundId: string | null = null;
+      const boxes = hitBoxesRef.current;
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const b = boxes[i];
+        if (
+          mx >= b.cx - b.halfW &&
+          mx <= b.cx + b.halfW &&
+          my >= b.cy - b.halfH &&
+          my <= b.cy + b.halfH
+        ) {
+          foundId = b.tripId;
+          break;
+        }
+      }
+      if (hoveredTripIdRef.current !== foundId) {
+        hoveredTripIdRef.current = foundId;
+        map.getCanvas().style.cursor = foundId ? 'pointer' : '';
+      }
+    };
+
+    map.on('move', triggerDrawAndEval);
+    map.on('zoom', triggerDrawAndEval);
+    map.on('moveend', triggerDrawAndEval);
+    map.on('resize', triggerDrawAndEval);
+    map.on('click', handleClick);
+    map.on('mousemove', handleMove);
+    triggerDrawAndEval();
 
     return () => {
-      overlay.setMap(null);
-      overlayRef.current = null;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      map.off('move', triggerDrawAndEval);
+      map.off('zoom', triggerDrawAndEval);
+      map.off('moveend', triggerDrawAndEval);
+      map.off('resize', triggerDrawAndEval);
+      map.off('click', handleClick);
+      map.off('mousemove', handleMove);
+      drawRef.current = null;
+      hitBoxesRef.current = [];
     };
-  }, [map, mapsLib, fallbackNetwork, fallbackSchedule]);
+  }, [map, fallbackNetwork, fallbackSchedule, canvasRef, syncCanvasSize]);
 
   // Request worker evaluation whenever clock, visibility, or filters change
   useEffect(() => {
@@ -1431,12 +1197,12 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
       if (workerReady) {
         requestWorkerEvaluate.current();
       }
-      if (!visible && overlayRef.current) {
-        overlayRef.current.draw();
+      if (!visible) {
+        drawRef.current?.();
       }
       return;
     }
-    overlayRef.current?.draw();
+    drawRef.current?.();
   }, [
     visible,
     simTimeSec,
@@ -1449,9 +1215,8 @@ export const LondonBusSimulationOverlay: React.FC<LondonBusSimulationOverlayProp
     fallbackSchedule,
   ]);
 
-  // Redraw immediately when toggling station/stop dwell flash
   useEffect(() => {
-    overlayRef.current?.draw();
+    drawRef.current?.();
   }, [showStationFlash]);
 
   if (!visible) return null;

@@ -1,9 +1,13 @@
 import type { UkRailManifest } from './ukRailClient';
-import type { UkRoadManifest } from './ukRoadsClient';
 import type { TubeNetworkMeta } from './londonTubeClient';
 import type { LondonBusMeta } from './londonBusClient';
 import type { UkMetroNetworkDataset, UkMetroSystemId } from './ukMetroTramsClient';
 import type { TransitDatasetMeta } from './transitTypes';
+import {
+  EUROSTAR_DAILY_SERVICE_COUNT,
+  EUROSTAR_UNIQUE_CORRIDOR_KM,
+  EUROSTAR_VARIANT_COUNT,
+} from './eurostarData';
 
 export const KM_TO_MILES = 0.621371;
 
@@ -50,7 +54,6 @@ export interface NetworkCoverageEntry {
 
 export interface CoverageDashboardInputs {
   ukRailManifest: UkRailManifest | null;
-  ukRoadManifest: UkRoadManifest | null;
   ukRailTimetableManifest: UkRailTimetableManifest | null;
   tubeNetworkMeta: TubeNetworkMeta | null;
   londonBusMeta?: LondonBusMeta | null;
@@ -225,7 +228,6 @@ const BUNDLED_METRO_BASELINE: Readonly<
 export function buildNetworkCoverageRows(inputs: CoverageDashboardInputs): NetworkCoverageEntry[] {
   const {
     ukRailManifest,
-    ukRoadManifest,
     ukRailTimetableManifest,
     tubeNetworkMeta,
     londonBusMeta = null,
@@ -249,7 +251,6 @@ export function buildNetworkCoverageRows(inputs: CoverageDashboardInputs): Netwo
     ukRailTimetableManifest?.feedDate ??
     ukRailManifest?.generatedAt?.slice(0, 10) ??
     '2026-11-19';
-  const roadPubDate = ukRoadManifest?.osmReplicationIso?.slice(0, 10) ?? '2026-12-04';
   const tubePubDate = tubeNetworkMeta?.generatedAt?.slice(0, 10) ?? '2026-12-06';
   const londonBusPubDate = londonBusMeta?.feedDate ?? '2026-12-12';
   const metroPubDate = ukMetroNetwork?.generatedAt?.slice(0, 10) ?? '2026-12-06';
@@ -302,20 +303,40 @@ export function buildNetworkCoverageRows(inputs: CoverageDashboardInputs): Netwo
       id: 'national-rail',
       name: 'National Rail (GB & NI)',
       region: 'United Kingdom (4 nations)',
-      operator: `${ukRailTimetableManifest?.totals.activeOperators ?? 36} train operators`,
+      operator: '36 UK train operators',
       color: '#be123c',
       coverageTier: 'complete_uk',
       coverageLabel: 'Complete UK',
       dataBasis: 'published_timetable',
       dataBasisLabel: 'Real track + Published timetable',
       stationsOrStops: 2629,
-      routesOrLines: `${(ukRailTimetableManifest?.totals.routeVariants ?? 4345).toLocaleString('en-GB')} route variants`,
-      scheduledJourneys: ukRailTimetableManifest?.totals.scheduledServices ?? 22732,
+      routesOrLines: `${((ukRailTimetableManifest?.totals.routeVariants ?? 4353) - EUROSTAR_VARIANT_COUNT).toLocaleString('en-GB')} route variants`,
+      scheduledJourneys:
+        (ukRailTimetableManifest?.totals.scheduledServices ?? 22782) - EUROSTAR_DAILY_SERVICE_COUNT,
       activeSimulated: trainSimVisible ? activeUkTrains : null,
       lengthKm: ukRailManifest ? Math.round(ukRailManifest.totals.estimatedRouteLengthKm) : 20219,
       publicationDate: railPubDate,
       provider: 'Network Rail / RDG, Open Data NI, ORR, DfT NaPTAN & Geofabrik OSM',
       licence: 'OGL v3.0 / ODbL 1.0',
+    },
+    {
+      id: 'eurostar-international',
+      name: 'Eurostar International (HS1 & Channel Tunnel)',
+      region: 'London – Lille – Paris / Brussels – Rotterdam – Amsterdam',
+      operator: 'Eurostar International (ES)',
+      color: '#0B1F4B',
+      coverageTier: 'complete_network',
+      coverageLabel: 'International corridor',
+      dataBasis: 'modelled_schedule',
+      dataBasisLabel: 'Real OSM track + Modelled weekday timetable',
+      stationsOrStops: 6,
+      routesOrLines: `${EUROSTAR_VARIANT_COUNT} directional patterns (Paris, Brussels & Amsterdam)`,
+      scheduledJourneys: EUROSTAR_DAILY_SERVICE_COUNT,
+      activeSimulated: null,
+      lengthKm: EUROSTAR_UNIQUE_CORRIDOR_KM,
+      publicationDate: '2026-12-15',
+      provider: 'OpenStreetMap (ODbL 1.0) & Published Eurostar Weekday Patterns',
+      licence: 'ODbL 1.0 / Modelled Timetable',
     },
     {
       id: 'london-underground',
@@ -406,26 +427,6 @@ export function buildNetworkCoverageRows(inputs: CoverageDashboardInputs): Netwo
       publicationDate: gmPubDate,
       provider: 'TfGM Bee Network GTFS, TransXChange & DfT NaPTAN',
       licence: 'OGL v3.0',
-    },
-    // UK Road Networks (Geography only, complete UK)
-    {
-      id: 'uk-roads',
-      name: 'United Kingdom Road Networks',
-      region: 'United Kingdom (4 nations)',
-      operator: 'National Highways / Local Authorities',
-      color: '#15803d',
-      coverageTier: 'complete_uk',
-      coverageLabel: 'Complete UK',
-      dataBasis: 'geography_only',
-      dataBasisLabel: 'Actual geography (no road traffic sim)',
-      stationsOrStops: null,
-      routesOrLines: `${(ukRoadManifest?.totals.segments ?? 2358353).toLocaleString('en-GB')} OSM ways`,
-      scheduledJourneys: null,
-      activeSimulated: null,
-      lengthKm: ukRoadManifest ? Math.round(ukRoadManifest.totals.totalLengthKm) : 455127,
-      publicationDate: roadPubDate,
-      provider: 'OpenStreetMap via Geofabrik UK',
-      licence: 'ODbL 1.0',
     },
   ];
 

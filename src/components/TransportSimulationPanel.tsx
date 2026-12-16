@@ -624,27 +624,27 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
         data-testid="right-simulation-panel"
         className={
           isOpen
-            ? 'fixed inset-x-0 bottom-0 z-40 flex max-h-[82dvh] flex-col overflow-hidden rounded-t-2xl border-t border-slate-200 bg-white text-slate-900 shadow-2xl md:relative md:inset-auto md:z-20 md:h-full md:max-h-none md:w-[348px] md:shrink-0 md:rounded-none md:border-t-0 md:border-l md:border-slate-200 md:bg-white md:shadow-none'
+            ? 'fixed inset-x-0 bottom-0 z-40 flex max-h-[82dvh] flex-col overflow-hidden rounded-t-2xl border-t border-slate-200/80 bg-white text-slate-900 shadow-2xl md:relative md:inset-auto md:z-20 md:h-full md:max-h-none md:w-[348px] md:shrink-0 md:rounded-none md:border-t-0 md:border-l md:border-slate-200/80 md:bg-white md:shadow-none'
             : 'hidden'
         }
       >
         {/* Clean panel header matching left Map Layers sidebar */}
-        <div className="shrink-0 border-b border-slate-200 bg-white px-3.5 py-2.5">
+        <div className="shrink-0 border-b border-slate-200/80 bg-white px-4 py-3">
           <div
             aria-hidden="true"
-            className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-300 md:hidden"
+            className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 md:hidden"
           />
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-900 text-white">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
                 <Train className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
-              <h2 className="truncate text-[13px] font-semibold tracking-tight text-slate-900">
-                Transport Simulation
+              <h2 className="truncate text-[13.5px] font-semibold tracking-tight text-slate-900">
+                Simulation
               </h2>
               {totalLiveVehicles > 0 && (
                 <span className="font-mono text-[11px] font-semibold text-teal-700 tabular-nums whitespace-nowrap">
-                  {totalLiveVehicles.toLocaleString('en-GB')} simulated
+                  {totalLiveVehicles.toLocaleString('en-GB')} active
                 </span>
               )}
             </div>
@@ -654,7 +654,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
               onClick={onToggleOpen}
               aria-label="Close simulation panel"
               title="Close simulation panel"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
             >
               <PanelRightClose className="h-4 w-4 hidden md:block" />
               <X className="h-4 w-4 md:hidden" />
@@ -663,26 +663,26 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
         </div>
 
         {/* Single smooth-scrolling panel body */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100">
+        <div className="minimal-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100">
           {/* SECTION 1: Compact Clock, Timeline, Quick Jumps & Speed */}
-          <section aria-label="Simulation clock and playback controls" className="px-3.5 py-3 space-y-3">
+          <section aria-label="Simulation clock and playback controls" className="px-4 py-3.5 space-y-3.5">
             {/* Digital clock + Play/Pause/Reset + Live network stats underneath */}
-            <div className="rounded-xl bg-slate-900 px-3 py-2.5 text-white">
+            <div className="rounded-2xl bg-slate-900/95 px-3.5 py-3 text-white shadow-xs">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[10px] font-medium text-slate-400">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
                     <span>Wed 25 Nov 2026</span>
                     <span className="text-slate-600">·</span>
                     <span>{isPlaying && anySimActive ? 'Playing' : 'Paused'}</span>
                     <span className="text-slate-600">·</span>
-                    <span className="font-mono">{speed}×</span>
+                    <span className="font-mono text-teal-300">{speed}×</span>
                   </div>
                   <div
-                    className="mt-0.5 font-mono text-[19px] font-bold tracking-tight text-white tabular-nums leading-none"
+                    className="mt-1 font-mono text-[20px] font-semibold tracking-tight text-white tabular-nums leading-none"
                     data-testid="sim-digital-clock"
                   >
                     {formatClockWithSeconds(simTimeSec)}
-                    <span className="ml-1.5 font-sans text-[10px] font-medium text-slate-400">
+                    <span className="ml-1.5 font-sans text-[10.5px] font-medium text-slate-400">
                       GMT
                     </span>
                   </div>
@@ -699,9 +699,9 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                       }
                     }}
                     aria-label={isPlaying && anySimActive ? 'Pause simulation' : 'Play simulation'}
-                    className={`inline-flex h-8 px-3 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`inline-flex h-8 px-3 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                       isPlaying && anySimActive
-                        ? 'bg-slate-700 text-white hover:bg-slate-600'
+                        ? 'bg-white/14 text-white hover:bg-white/22'
                         : 'bg-teal-600 text-white hover:bg-teal-500'
                     }`}
                   >
@@ -723,7 +723,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                     onClick={() => onChangeSimTimeSec(timePresets.quietest.timeSec)}
                     title={`Reset to quietest moment (${timePresets.quietest.timeLabel})`}
                     aria-label={`Reset simulation clock to quietest moment (${timePresets.quietest.timeLabel})`}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white transition-colors cursor-pointer"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-slate-300 hover:bg-white/18 hover:text-white transition-colors duration-150 cursor-pointer"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                   </button>
@@ -809,22 +809,22 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                 const providerMax = onlyTube ? 11 : onlyLondonBus ? 678 : totalProviders;
 
                 return (
-                  <div className="mt-2.5 grid grid-cols-2 gap-2.5 border-t border-slate-700/80 pt-2">
+                  <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/10 pt-2.5">
                     <div className="min-w-0">
-                      <div className="text-[9.5px] font-medium uppercase tracking-wider text-slate-400 truncate">
+                      <div className="text-[10.5px] font-medium text-slate-400 truncate">
                         {countLabel}
                       </div>
-                      <div className="mt-0.5 font-mono text-[14px] font-bold text-white tabular-nums leading-tight">
+                      <div className="mt-0.5 font-mono text-[14.5px] font-semibold text-white tabular-nums leading-tight">
                         {totalLiveVehicles.toLocaleString('en-GB')}
                       </div>
                     </div>
-                    <div className="min-w-0 border-l border-slate-700/80 pl-2.5">
-                      <div className="text-[9.5px] font-medium uppercase tracking-wider text-slate-400 truncate">
+                    <div className="min-w-0 border-l border-white/10 pl-3">
+                      <div className="text-[10.5px] font-medium text-slate-400 truncate">
                         {providerLabel}
                       </div>
-                      <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[14px] font-bold text-teal-300 tabular-nums leading-tight">
+                      <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[14.5px] font-semibold text-teal-300 tabular-nums leading-tight">
                         <span>{providerVal.toLocaleString('en-GB')}</span>
-                        <span className="text-[10px] font-medium text-slate-400">
+                        <span className="text-[10.5px] font-normal text-slate-400">
                           / {providerMax.toLocaleString('en-GB')}
                         </span>
                       </div>
@@ -835,13 +835,13 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
             </div>
 
             {/* Timeline scrubber */}
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="right-panel-time-slider"
-                  className="text-[11px] font-medium text-slate-600"
+                  className="text-[11.5px] font-medium text-slate-600"
                 >
-                  Timetable timeline
+                  Time of day
                 </label>
                 <input
                   id="right-panel-time-input"
@@ -853,7 +853,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                       onChangeSimTimeSec(hhmmToSeconds(e.target.value));
                     }
                   }}
-                  className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-800 tabular-nums focus:border-teal-600 focus:bg-white focus:outline-none cursor-pointer"
+                  className="rounded-lg border border-slate-200/90 bg-slate-50/80 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-800 tabular-nums focus:border-teal-600 focus:bg-white focus:outline-none cursor-pointer"
                 />
               </div>
 
@@ -865,10 +865,10 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                 step={60}
                 value={Math.min(86340, Math.floor(simTimeSec / 60) * 60)}
                 onChange={(e) => onChangeSimTimeSec(Number(e.target.value))}
-                className="h-1.5 w-full cursor-pointer accent-slate-900"
+                className="sim-timeline-slider w-full cursor-pointer"
               />
 
-              <div className="flex items-center justify-between font-mono text-[9.5px] text-slate-400 tabular-nums">
+              <div className="flex items-center justify-between font-mono text-[10px] text-slate-400 tabular-nums">
                 <span>00:00</span>
                 <span>06:00</span>
                 <span>12:00</span>
@@ -878,8 +878,8 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
             </div>
 
             {/* Quick Timetable Jumps: Quietest (video start) & Busiest featured first, then day arc */}
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-2 gap-1.5">
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
                 {([timePresets.quietest, timePresets.busiest] as const).map((preset) => {
                   const active = Math.abs(simTimeSec - preset.timeSec) < 300;
                   const isQuietest = preset.id === 'quietest';
@@ -890,14 +890,14 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                       title={preset.description}
                       aria-pressed={active}
                       onClick={() => onChangeSimTimeSec(preset.timeSec)}
-                      className={`group flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                      className={`group flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-all duration-150 cursor-pointer ${
                         active
                           ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+                          : 'border-slate-200/80 bg-slate-50/60 text-slate-800 hover:border-slate-300 hover:bg-white'
                       }`}
                     >
                       <div className="flex w-full items-center justify-between gap-1">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold leading-none">
+                        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold leading-none">
                           {isQuietest ? (
                             <Moon
                               className={`h-3 w-3 shrink-0 ${
@@ -924,7 +924,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                         </span>
                       </div>
                       <span
-                        className={`mt-1 truncate max-w-full text-[9.5px] leading-tight ${
+                        className={`mt-1 truncate max-w-full text-[10px] leading-tight ${
                           active ? 'text-slate-300' : 'text-slate-500'
                         }`}
                       >
@@ -935,7 +935,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                 })}
               </div>
 
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-4 gap-1.5">
                 {timePresets.checkpoints.map((jump) => {
                   const active = Math.abs(simTimeSec - jump.timeSec) < 300;
                   return (
@@ -945,17 +945,17 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                       title={jump.description}
                       aria-pressed={active}
                       onClick={() => onChangeSimTimeSec(jump.timeSec)}
-                      className={`flex flex-col items-center rounded-md border py-1.5 px-1 text-center transition-colors cursor-pointer ${
+                      className={`flex flex-col items-center rounded-lg border py-1.5 px-1 text-center transition-all duration-150 cursor-pointer ${
                         active
                           ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          : 'border-slate-200/80 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
                       }`}
                     >
                       <span className="font-mono text-[10.5px] font-semibold tabular-nums leading-tight">
                         {jump.timeLabel}
                       </span>
                       <span
-                        className={`text-[9px] leading-tight mt-0.5 truncate max-w-full ${
+                        className={`text-[9.5px] leading-tight mt-0.5 truncate max-w-full ${
                           active ? 'text-slate-300' : 'text-slate-500'
                         }`}
                       >
@@ -968,17 +968,17 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
             </div>
 
             {/* Playback Speed */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11.5px]">
                 <span className="font-medium text-slate-600">Playback speed</span>
-                <span className="font-mono text-[10.5px] font-semibold text-slate-800 tabular-nums">
+                <span className="font-mono text-[11px] font-semibold text-slate-800 tabular-nums">
                   {speed}×
                 </span>
               </div>
               <div
                 role="group"
                 aria-label="Playback speed options from 1x to 720x"
-                className="grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-0.5"
+                className="grid grid-cols-4 gap-0.5 rounded-[10px] bg-slate-200/60 p-[3px]"
               >
                 {SIMULATION_SPEED_OPTIONS.map((opt) => {
                   const active = speed === opt;
@@ -988,9 +988,9 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                       type="button"
                       aria-pressed={active}
                       onClick={() => onChangeSpeed(opt)}
-                      className={`rounded-md py-1 font-mono text-[11px] font-medium tabular-nums transition-colors cursor-pointer ${
+                      className={`rounded-[7px] py-1 font-mono text-[11px] font-medium tabular-nums transition-all duration-150 cursor-pointer ${
                         active
-                          ? 'bg-white text-slate-950 shadow-2xs font-semibold'
+                          ? 'bg-white text-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.08)] font-semibold'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
@@ -1003,13 +1003,13 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
 
             {/* Station / stop dwell flash toggle (off by default for clean playback & timelapses) */}
             {onToggleShowStationFlash && (
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                <div className="min-w-0 leading-tight">
-                  <div className="text-[11px] font-medium text-slate-700">
+              <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
+                <div className="min-w-0 leading-snug">
+                  <div className="text-[12px] font-medium text-slate-800">
                     Station stop flash
                   </div>
-                  <div className="text-[10px] text-slate-400">
-                    Amber ring when vehicles stop at platforms
+                  <div className="text-[11px] text-slate-500">
+                    Highlight vehicles stopping at stations
                   </div>
                 </div>
                 <button
@@ -1018,13 +1018,13 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                   aria-checked={showStationFlash}
                   aria-label="Toggle station stop flash"
                   onClick={() => onToggleShowStationFlash(!showStationFlash)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    showStationFlash ? 'bg-amber-500' : 'bg-slate-200'
+                  className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                    showStationFlash ? 'bg-amber-500' : 'bg-slate-200/90'
                   }`}
                 >
                   <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                      showStationFlash ? 'translate-x-4.5' : 'translate-x-0.5'
+                    className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                      showStationFlash ? 'translate-x-[18px]' : 'translate-x-[2px]'
                     }`}
                   />
                 </button>
@@ -1032,7 +1032,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
             )}
 
             {(tramSimVisible || busSimVisible) && (
-              <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11.5px]">
                 <span className="font-medium text-slate-600">
                   Greater Manchester date ({tzAbbr})
                 </span>
@@ -1042,7 +1042,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                   onChange={(e) => {
                     if (e.target.value) onChangeSimDate(e.target.value);
                   }}
-                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-800"
+                  className="rounded-lg border border-slate-200/90 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-800"
                 />
               </div>
             )}
@@ -1050,33 +1050,33 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
 
           {/* SECTION 2: Unified Active Modes (Clean borderless list matching LayersPanel) */}
           <section aria-label="Simulation modes">
-            <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-              <h3 className="text-[11px] font-semibold text-slate-500">
-                Timetable simulations
+            <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-1.5">
+              <h3 className="text-[11.5px] font-semibold text-slate-500">
+                Networks
               </h3>
-              <span className="text-[10.5px] text-slate-400">
-                Active simulated
+              <span className="text-[11px] text-slate-400">
+                Active
               </span>
             </div>
 
-            <div className="divide-y divide-slate-100/80">
+            <div className="divide-y divide-slate-100">
               {/* National Rail */}
-              <div className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50/80 transition-colors">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-rose-50 text-rose-700">
+              <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition-colors">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-700">
                   <Train className="h-3.5 w-3.5" />
                 </span>
                 <div className="min-w-0 flex-1 leading-snug">
-                  <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                  <div className="text-[13px] font-medium text-slate-900 truncate">
                     National Rail
                   </div>
-                  <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                  <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
                     {trainSimVisible
                       ? `${viewportActive.toLocaleString('en-GB')} in view · 36 operators`
-                      : 'UK passenger trains · 36 operators'}
+                      : '36 rail operators'}
                   </div>
                 </div>
                 {trainSimVisible && (
-                  <span className="font-mono text-[11px] font-semibold text-rose-700 tabular-nums shrink-0">
+                  <span className="font-mono text-[11.5px] font-semibold text-rose-700 tabular-nums shrink-0">
                     {ukTotalActive.toLocaleString('en-GB')}
                   </span>
                 )}
@@ -1090,13 +1090,13 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                     onToggleTrainSimVisible(next);
                     if (next) setActiveLegendMode('train');
                   }}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    trainSimVisible ? 'bg-rose-700' : 'bg-slate-200'
+                  className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                    trainSimVisible ? 'bg-rose-700' : 'bg-slate-200/90'
                   }`}
                 >
                   <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                      trainSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                    className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                      trainSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                     }`}
                   />
                 </button>
@@ -1104,20 +1104,20 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
 
               {/* London Underground */}
               {onToggleTubeSimVisible && (
-                <div className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50/80 transition-colors">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-50/80">
+                <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition-colors">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-blue-50/80">
                     <TubeRoundelIcon className="h-4 w-4" />
                   </span>
                   <div className="min-w-0 flex-1 leading-snug">
-                    <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                    <div className="text-[13px] font-medium text-slate-900 truncate">
                       London Underground
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate tabular-nums">
-                      11 TfL lines · Modelled weekday
+                    <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
+                      11 Tube lines
                     </div>
                   </div>
                   {tubeSimVisible && (
-                    <span className="font-mono text-[11px] font-semibold text-[#0019A8] tabular-nums shrink-0">
+                    <span className="font-mono text-[11.5px] font-semibold text-[#0019A8] tabular-nums shrink-0">
                       {activeTubeCount.toLocaleString('en-GB')}
                     </span>
                   )}
@@ -1131,13 +1131,13 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                       onToggleTubeSimVisible(next);
                       if (next) setActiveLegendMode('tube');
                     }}
-                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                      tubeSimVisible ? 'bg-[#0019A8]' : 'bg-slate-200'
+                    className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                      tubeSimVisible ? 'bg-[#0019A8]' : 'bg-slate-200/90'
                     }`}
                   >
                     <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                        tubeSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                      className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                        tubeSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                       }`}
                     />
                   </button>
@@ -1146,20 +1146,20 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
 
               {/* London Buses (TfL) */}
               {onToggleLondonBusSimVisible && (
-                <div className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50/80 transition-colors">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-red-50/90">
+                <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition-colors">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-red-50/90">
                     <LondonBusRoundelIcon className="h-4 w-4" />
                   </span>
                   <div className="min-w-0 flex-1 leading-snug">
-                    <div className="text-[12.5px] font-medium text-slate-900 truncate">
-                      London Buses (TfL)
+                    <div className="text-[13px] font-medium text-slate-900 truncate">
+                      London Buses
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate tabular-nums">
-                      Greater London · 678 routes · Modelled
+                    <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
+                      Greater London · 678 routes
                     </div>
                   </div>
                   {londonBusSimVisible && (
-                    <span className="font-mono text-[11px] font-semibold text-[#DC241F] tabular-nums shrink-0">
+                    <span className="font-mono text-[11.5px] font-semibold text-[#DC241F] tabular-nums shrink-0">
                       {activeLondonBusCount.toLocaleString('en-GB')}
                     </span>
                   )}
@@ -1176,13 +1176,13 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                         setBusCityTab('london');
                       }
                     }}
-                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                      londonBusSimVisible ? 'bg-[#DC241F]' : 'bg-slate-200'
+                    className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                      londonBusSimVisible ? 'bg-[#DC241F]' : 'bg-slate-200/90'
                     }`}
                   >
                     <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                        londonBusSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                      className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                        londonBusSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                       }`}
                     />
                   </button>
@@ -1191,20 +1191,20 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
 
               {/* UK Metros & Trams (9 UK Cities) */}
               {onToggleUkMetroSimVisible && (
-                <div className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50/80 transition-colors">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-teal-50 text-teal-700">
+                <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition-colors">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
                     <TramFront className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0 flex-1 leading-snug">
-                    <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                    <div className="text-[13px] font-medium text-slate-900 truncate">
                       UK Metros &amp; Trams
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate tabular-nums">
-                      9 UK cities · Modelled weekday
+                    <div className="text-[11.5px] text-slate-500 truncate tabular-nums">
+                      9 UK cities
                     </div>
                   </div>
                   {ukMetroSimVisible && (
-                    <span className="font-mono text-[11px] font-semibold text-teal-700 tabular-nums shrink-0">
+                    <span className="font-mono text-[11.5px] font-semibold text-teal-700 tabular-nums shrink-0">
                       {activeUkMetroCount.toLocaleString('en-GB')}
                     </span>
                   )}
@@ -1218,13 +1218,13 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                       onToggleUkMetroSimVisible(next);
                       if (next) setActiveLegendMode('metro');
                     }}
-                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                      ukMetroSimVisible ? 'bg-teal-600' : 'bg-slate-200'
+                    className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                      ukMetroSimVisible ? 'bg-teal-600' : 'bg-slate-200/90'
                     }`}
                   >
                     <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                        ukMetroSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                      className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                        ukMetroSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                       }`}
                     />
                   </button>
@@ -1232,20 +1232,20 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
               )}
 
               {/* Metrolink Tram */}
-              <div className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50/80 transition-colors">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-pink-50 text-pink-700">
+              <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition-colors">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-pink-50 text-pink-700">
                   <TramFront className="h-3.5 w-3.5" />
                 </span>
                 <div className="min-w-0 flex-1 leading-snug">
-                  <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                  <div className="text-[13px] font-medium text-slate-900 truncate">
                     Metrolink Tram
                   </div>
-                  <div className="text-[11px] text-slate-500 truncate">
+                  <div className="text-[11.5px] text-slate-500 truncate">
                     Greater Manchester · 7 lines
                   </div>
                 </div>
                 {tramSimVisible && (
-                  <span className="font-mono text-[11px] font-semibold text-pink-700 tabular-nums shrink-0">
+                  <span className="font-mono text-[11.5px] font-semibold text-pink-700 tabular-nums shrink-0">
                     {activeTramCount.toLocaleString('en-GB')}
                   </span>
                 )}
@@ -1259,33 +1259,33 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                     onToggleTramSimVisible(next);
                     if (next) setActiveLegendMode('tram');
                   }}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    tramSimVisible ? 'bg-pink-600' : 'bg-slate-200'
+                  className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                    tramSimVisible ? 'bg-pink-600' : 'bg-slate-200/90'
                   }`}
                 >
                   <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                      tramSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                    className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                      tramSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                     }`}
                   />
                 </button>
               </div>
 
               {/* Bee Network Bus */}
-              <div className="flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50/80 transition-colors">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-sky-50 text-sky-700">
+              <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition-colors">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
                   <Bus className="h-3.5 w-3.5" />
                 </span>
                 <div className="min-w-0 flex-1 leading-snug">
-                  <div className="text-[12.5px] font-medium text-slate-900 truncate">
+                  <div className="text-[13px] font-medium text-slate-900 truncate">
                     Bee Network Bus
                   </div>
-                  <div className="text-[11px] text-slate-500 truncate">
-                    Greater Manchester only · GTFS
+                  <div className="text-[11.5px] text-slate-500 truncate">
+                    Greater Manchester
                   </div>
                 </div>
                 {busSimVisible && (
-                  <span className="font-mono text-[11px] font-semibold text-sky-700 tabular-nums shrink-0">
+                  <span className="font-mono text-[11.5px] font-semibold text-sky-700 tabular-nums shrink-0">
                     {activeBusCount.toLocaleString('en-GB')}
                   </span>
                 )}
@@ -1302,13 +1302,13 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                       setBusCityTab('gm');
                     }
                   }}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    busSimVisible ? 'bg-sky-600' : 'bg-slate-200'
+                  className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                    busSimVisible ? 'bg-sky-600' : 'bg-slate-200/90'
                   }`}
                 >
                   <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                      busSimVisible ? 'translate-x-4.5' : 'translate-x-0.5'
+                    className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-xs transition-transform duration-200 ease-out ${
+                      busSimVisible ? 'translate-x-[18px]' : 'translate-x-[2px]'
                     }`}
                   />
                 </button>
@@ -1613,25 +1613,25 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
           </section>
 
           {/* SECTION 3: Operators & Lines Filter */}
-          <section aria-label="Operators and line filters" className="px-3.5 py-3 space-y-2.5">
+          <section aria-label="Operators and line filters" className="px-4 py-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[11px] font-semibold text-slate-500">
-                Networks &amp; lines
+              <h3 className="text-[11.5px] font-semibold text-slate-500">
+                Filter by operator or line
               </h3>
               {activeLegendMode === 'train' && (
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={handleSelectAllOperators}
-                    className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
                   >
-                    All ({selectedOperatorCount}/36)
+                    All ({selectedOperatorCount}/{ALL_UK_OPERATOR_CODES.length})
                   </button>
                   <span className="text-slate-300">·</span>
                   <button
                     type="button"
                     onClick={handleClearOperators}
-                    className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
                   >
                     None
                   </button>
@@ -1643,7 +1643,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                     <button
                       type="button"
                       onClick={() => onToggleTubeRoutesVisible(!tubeRoutesVisible)}
-                      className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
+                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                         tubeRoutesVisible
                           ? 'border-[#0019A8]/30 bg-blue-50 text-[#0019A8]'
                           : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -1656,7 +1656,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                     <button
                       type="button"
                       onClick={onFitTubeNetwork}
-                      className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                     >
                       Fit London
                     </button>
@@ -1669,7 +1669,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                     <button
                       type="button"
                       onClick={() => onToggleUkMetroRoutesVisible(!ukMetroRoutesVisible)}
-                      className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
+                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                         ukMetroRoutesVisible
                           ? 'border-teal-600/30 bg-teal-50 text-teal-800'
                           : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -1686,7 +1686,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                     <button
                       type="button"
                       onClick={() => onToggleTramRoutesVisible(!tramRoutesVisible)}
-                      className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
+                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                         tramRoutesVisible
                           ? 'border-pink-600/30 bg-pink-50 text-pink-800'
                           : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -1699,7 +1699,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                     <button
                       type="button"
                       onClick={onFitTramNetwork}
-                      className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                     >
                       Fit GM
                     </button>
@@ -1714,7 +1714,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                         <button
                           type="button"
                           onClick={() => onToggleLondonBusRoutesVisible(!londonBusRoutesVisible)}
-                          className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
+                          className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                             londonBusRoutesVisible
                               ? 'border-[#DC241F]/30 bg-red-50 text-[#DC241F]'
                               : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -1727,7 +1727,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                         <button
                           type="button"
                           onClick={onFitLondonBusNetwork}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                         >
                           Fit London
                         </button>
@@ -1738,7 +1738,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                       <button
                         type="button"
                         onClick={() => onToggleBusRoutesVisible(!busRoutesVisible)}
-                        className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
+                        className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                           busRoutesVisible
                             ? 'border-sky-600/30 bg-sky-50 text-sky-800'
                             : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -1753,7 +1753,7 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
             </div>
 
             {/* Clean 5-tab switcher */}
-            <div className="grid grid-cols-5 gap-0.5 rounded-lg bg-slate-100 p-0.5 text-[10.5px] font-medium">
+            <div className="grid grid-cols-5 gap-0.5 rounded-[10px] bg-slate-200/60 p-[3px] text-[11px] font-medium">
               {(
                 [
                   { id: 'train', label: 'Rail' },
@@ -1774,9 +1774,9 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                         onEnsureLondonBusRoutesLoaded?.();
                       }
                     }}
-                    className={`rounded-md py-1 transition-colors cursor-pointer ${
+                    className={`rounded-[7px] py-1 transition-all duration-150 cursor-pointer ${
                       active
-                        ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                        ? 'bg-white text-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.08)] font-semibold'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1788,19 +1788,19 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
 
             {/* Rail 36 Operators — FIXED authentic brandColour swatches & checkboxes */}
             {activeLegendMode === 'train' && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     type="search"
                     value={operatorSearch}
                     onChange={(e) => setOperatorSearch(e.target.value)}
-                    placeholder="Filter 36 rail operators…"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50/70 py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none"
+                    placeholder="Search rail operators…"
+                    className="w-full rounded-xl border border-slate-200/80 bg-slate-50/70 py-1.5 pl-8.5 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none transition-colors"
                   />
                 </div>
 
-                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200/80 bg-white">
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/75 bg-white">
                   {filteredOperators.map((op) => {
                     const isChecked = selectedOpSet.has(op.code);
                     const isIsolated = filterOperatorCode === op.code;
@@ -1819,10 +1819,19 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                           aria-label={`Toggle ${op.fullName}`}
                           className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer ${
                             isChecked
-                              ? 'border-transparent text-white'
+                              ? op.code === 'ES'
+                                ? 'border-[#FACC15]'
+                                : 'border-transparent text-white'
                               : 'border-slate-300 bg-white text-transparent'
                           }`}
-                          style={isChecked ? { backgroundColor: opColor } : undefined}
+                          style={
+                            isChecked
+                              ? {
+                                  backgroundColor: opColor,
+                                  color: op.code === 'ES' ? '#FACC15' : '#ffffff',
+                                }
+                              : undefined
+                          }
                         >
                           <Check className="h-2.5 w-2.5 stroke-[3]" />
                         </button>
@@ -1836,7 +1845,13 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
                             <span className="truncate text-xs font-medium text-slate-900">
                               {op.shortName}
                             </span>
-                            <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                            <span
+                              className={`font-mono text-[10px] shrink-0 ${
+                                op.code === 'ES'
+                                  ? 'rounded bg-[#0B1F4B] px-1 py-0.2 font-bold text-[#FACC15]'
+                                  : 'text-slate-400'
+                              }`}
+                            >
                               {op.code}
                             </span>
                           </div>
@@ -2223,10 +2238,10 @@ export const TransportSimulationPanel: React.FC<TransportSimulationPanelProps> =
         </div>
 
         {/* Crisp minimal footer */}
-        <div className="shrink-0 border-t border-slate-200 bg-white px-3.5 py-2 flex items-center justify-between gap-2 text-[10.5px] text-slate-500">
-          <span className="truncate">Timetable simulation · Not live GPS</span>
-          <span className="font-mono text-[10px] text-slate-400 shrink-0 tabular-nums">
-            36 TOCs · 11 Tube · 678 Lon Bus
+        <div className="shrink-0 border-t border-slate-200/80 bg-white px-4 py-2 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+          <span className="truncate">Scheduled timetable simulation</span>
+          <span className="text-[10.5px] text-slate-400 shrink-0">
+            Not live GPS
           </span>
         </div>
       </aside>

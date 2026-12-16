@@ -1,11 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Database } from 'lucide-react';
 import { UK_RAIL_LAYERS, type UkRailManifest } from '../lib/ukRailClient';
-import {
-  UK_ROAD_CLASSES_ORDER,
-  UK_ROAD_CLASS_META,
-  type UkRoadManifest,
-} from '../lib/ukRoadsClient';
 import type { TubeNetworkMeta } from '../lib/londonTubeClient';
 import type { LondonBusMeta } from '../lib/londonBusClient';
 import type { UkMetroNetworkDataset } from '../lib/ukMetroTramsClient';
@@ -19,7 +14,6 @@ import {
 export interface DataCoverageSectionProps {
   embedded?: boolean;
   ukRailManifest?: UkRailManifest | null;
-  ukRoadManifest?: UkRoadManifest | null;
   ukRailTimetableManifest?: UkRailTimetableManifest | null;
   tubeNetworkMeta?: TubeNetworkMeta | null;
   londonBusMeta?: LondonBusMeta | null;
@@ -43,7 +37,6 @@ export interface DataCoverageSectionProps {
 export function DataCoverageSection({
   embedded = false,
   ukRailManifest = null,
-  ukRoadManifest = null,
   ukRailTimetableManifest = null,
   tubeNetworkMeta = null,
   londonBusMeta = null,
@@ -70,7 +63,6 @@ export function DataCoverageSection({
     () =>
       buildNetworkCoverageRows({
         ukRailManifest,
-        ukRoadManifest,
         ukRailTimetableManifest,
         tubeNetworkMeta,
         londonBusMeta,
@@ -91,7 +83,6 @@ export function DataCoverageSection({
       }),
     [
       ukRailManifest,
-      ukRoadManifest,
       ukRailTimetableManifest,
       tubeNetworkMeta,
       londonBusMeta,
@@ -132,7 +123,6 @@ export function DataCoverageSection({
     }
     const railPhysicalKm = ukRailManifest?.totals.physicalTrackLengthKm ?? 39267;
     const railRouteKm = ukRailManifest?.totals.estimatedRouteLengthKm ?? 20219;
-    const roadKm = ukRoadManifest?.totals.totalLengthKm ?? 455127;
     return {
       networkCount: networkRows.length,
       railOperators: ukRailTimetableManifest?.totals.activeOperators ?? 36,
@@ -145,10 +135,8 @@ export function DataCoverageSection({
       railPhysicalMiles: Math.round(railPhysicalKm * KM_TO_MILES),
       railRouteKm: Math.round(railRouteKm),
       railRouteMiles: Math.round(railRouteKm * KM_TO_MILES),
-      roadKm: Math.round(roadKm),
-      roadMiles: Math.round(roadKm * KM_TO_MILES),
     };
-  }, [networkRows, ukRailManifest, ukRoadManifest, ukRailTimetableManifest]);
+  }, [networkRows, ukRailManifest, ukRailTimetableManifest]);
 
   const innerContent = (
     <div className="space-y-3" data-testid="dynamic-coverage-dashboard">
@@ -188,17 +176,17 @@ export function DataCoverageSection({
         </div>
 
         <div className="rounded-lg border border-slate-200/90 bg-slate-50/70 px-2.5 py-2">
-          <div className="text-[10px] text-slate-500">UK rail &amp; road length</div>
+          <div className="text-[10px] text-slate-500">UK rail network</div>
           <div className="mt-0.5 font-mono text-sm font-bold text-slate-950 tabular-nums">
-            {summary.roadMiles.toLocaleString('en-GB')} mi
+            {summary.railRouteMiles.toLocaleString('en-GB')} mi
           </div>
           <div className="text-[9.5px] text-slate-500 tabular-nums">
-            Roads · {summary.railRouteMiles.toLocaleString('en-GB')} mi rail route
+            Route · {summary.railPhysicalMiles.toLocaleString('en-GB')} mi physical track
           </div>
         </div>
       </div>
 
-      {/* View Switcher: 15-Network Coverage Matrix vs UK Rail & Road Breakdown */}
+      {/* View Switcher: Network Coverage Matrix vs UK Rail Infrastructure Breakdown */}
       <div className="flex items-center justify-between gap-2">
         <div
           role="tablist"
@@ -229,7 +217,7 @@ export function DataCoverageSection({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            UK Rail &amp; Roads Detail
+            UK Rail Detail
           </button>
         </div>
 
@@ -241,9 +229,9 @@ export function DataCoverageSection({
       {activeTab === 'networks' && (
         <div className="space-y-2">
           <p className="text-[10.5px] leading-relaxed text-slate-600">
-            Every figure below is taken directly from the loaded datasets. National Rail, UK Roads,
-            London Underground, and all 10 UK urban metro/tram networks have complete network
-            coverage; local bus coverage currently spans{' '}
+            Every figure below is taken directly from the loaded datasets. National Rail, London
+            Underground, and all 10 UK urban metro/tram networks have complete network coverage;
+            local bus coverage currently spans{' '}
             <strong className="font-semibold text-slate-800">Greater London (TfL)</strong> and{' '}
             <strong className="font-semibold text-slate-800">Greater Manchester (TfGM Bee Network)</strong>{' '}
             only, with no extrapolated national UK bus totals.
@@ -326,81 +314,6 @@ export function DataCoverageSection({
 
       {activeTab === 'infrastructure' && (
         <div className="space-y-3">
-          {/* National Road Network Coverage (UK — Geofabrik OpenStreetMap) */}
-          <div
-            className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5 text-[10px] text-slate-700"
-            data-testid="uk-road-coverage-audit"
-          >
-            <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
-              <span>UK Road Network (Geofabrik OpenStreetMap)</span>
-              <span className="text-sky-700 font-mono font-semibold tabular-nums">
-                {summary.roadKm.toLocaleString('en-GB')} km · {summary.roadMiles.toLocaleString('en-GB')} mi
-              </span>
-            </div>
-            <p className="leading-snug text-slate-600">
-              Genuine OpenStreetMap road ways extracted from Geofabrik United Kingdom (
-              {ukRoadManifest?.licence ?? 'ODbL 1.0'}) across England, Scotland, Wales, and Northern
-              Ireland.
-            </p>
-            {ukRoadManifest && (
-              <>
-                <div className="grid grid-cols-2 gap-1 pt-0.5 font-mono text-[9.5px] tabular-nums">
-                  {(['England', 'Scotland', 'Wales', 'Northern Ireland'] as const).map(
-                    (countryName) => {
-                      const c = ukRoadManifest.byCountry[countryName];
-                      if (!c) return null;
-                      return (
-                        <div
-                          key={countryName}
-                          className="bg-white border border-slate-200 rounded px-1.5 py-1"
-                        >
-                          <div className="text-slate-500 font-sans">{countryName}</div>
-                          <strong className="text-slate-900">
-                            {Math.round(c.totalLengthKm).toLocaleString('en-GB')} km (
-                            {Math.round(c.totalLengthKm * KM_TO_MILES).toLocaleString('en-GB')} mi)
-                          </strong>
-                          <div className="text-[8.5px] text-slate-500 font-sans">
-                            {c.segmentCount.toLocaleString('en-GB')} OSM ways
-                          </div>
-                        </div>
-                      );
-                    }
-                  )}
-                </div>
-                <div className="space-y-0.5 pt-0.5">
-                  {UK_ROAD_CLASSES_ORDER.map((clsId) => {
-                    const st = ukRoadManifest.classes[clsId];
-                    const meta = UK_ROAD_CLASS_META[clsId];
-                    if (!st || !meta) return null;
-                    return (
-                      <div
-                        key={clsId}
-                        className="flex items-center justify-between gap-2 rounded bg-white border border-slate-200/80 px-1.5 py-0.5 text-[9.5px]"
-                      >
-                        <span className="flex items-center gap-1.5 min-w-0 font-semibold text-slate-800 truncate">
-                          <span
-                            aria-hidden="true"
-                            className="h-2 w-3 shrink-0 rounded-[2px]"
-                            style={{ backgroundColor: meta.colour }}
-                          />
-                          <span className="truncate">{meta.label}</span>
-                        </span>
-                        <span className="font-mono text-slate-700 shrink-0 tabular-nums">
-                          {Math.round(st.totalLengthKm).toLocaleString('en-GB')} km ·{' '}
-                          {Math.round(st.totalLengthKm * KM_TO_MILES).toLocaleString('en-GB')} mi
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="text-[9px] text-slate-500 font-mono tabular-nums pt-0.5">
-                  Extracted: {ukRoadManifest.osmReplicationIso.slice(0, 10)} ·{' '}
-                  {ukRoadManifest.totals.spatialTiles.toLocaleString('en-GB')} spatial tiles
-                </div>
-              </>
-            )}
-          </div>
-
           {/* National Railway Infrastructure Coverage */}
           <div
             className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5 text-[10px] text-slate-700"
@@ -522,7 +435,7 @@ export function DataCoverageSection({
           <div className="min-w-0 leading-tight">
             <h2 className="text-xs font-bold tracking-tight text-slate-900">Data coverage</h2>
             <p className="text-[10.5px] text-slate-500 truncate">
-              {summary.networkCount} networks · UK rail, roads, metros, trams &amp; London/GM buses
+              {summary.networkCount} networks · UK rail, metros, trams &amp; London/GM buses
             </p>
           </div>
         </div>

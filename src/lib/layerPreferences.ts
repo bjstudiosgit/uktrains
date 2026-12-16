@@ -1,9 +1,10 @@
 import type { RegionCountryFilter } from './ukNationalBoundaries';
+import { normalizeBasemapMode, type BasemapMode } from './mapStyles';
+
+export type { BasemapMode };
 
 export const LAYER_PREFS_STORAGE_KEY = 'bjstudio_uk_transport_layers_v1';
 const LEGACY_PREFS_STORAGE_KEY = 'uk_in_numbers_layers_v8';
-
-export type BasemapMode = 'map' | 'satellite' | 'clean';
 
 export interface LayerPreferences {
   /** Independent UK Regions layer (19 official ONS ITL1/ITL2 regions) */
@@ -54,12 +55,7 @@ export interface LayerPreferences {
   ukRailOperatorsVisible: boolean;
   /** Selected operator codes, e.g. ['ALL'] or ['VT', 'GR'] */
   ukSelectedOperators: string[];
-  /** UK road network classifications */
-  nwMotorwaysVisible: boolean;
-  nwARoadsVisible: boolean;
-  nwBRoadsVisible: boolean;
-  nwMinorRoadsVisible: boolean;
-  /** Google Maps basemap display mode */
+  /** OpenFreeMap / EOX MapLibre basemap display mode */
   basemapMode: BasemapMode;
 }
 
@@ -96,16 +92,12 @@ export const DEFAULT_LAYER_PREFERENCES: LayerPreferences = {
   ukRailStationsVisible: false,
   ukRailOperatorsVisible: false,
   ukSelectedOperators: ['ALL'],
-  nwMotorwaysVisible: false,
-  nwARoadsVisible: false,
-  nwBRoadsVisible: false,
-  nwMinorRoadsVisible: false,
-  basemapMode: 'map',
+  basemapMode: 'standard',
 };
 
 /**
  * Returns a copy of LayerPreferences with all map layers, railway networks,
- * road layers, and simulations turned off while preserving basemap mode and settings.
+ * and simulations turned off while preserving basemap mode and settings.
  */
 export function clearAllLayerVisibilities(prefs: LayerPreferences): LayerPreferences {
   return {
@@ -138,15 +130,7 @@ export function clearAllLayerVisibilities(prefs: LayerPreferences): LayerPrefere
     ukRailOtherVisible: false,
     ukRailStationsVisible: false,
     ukRailOperatorsVisible: false,
-    nwMotorwaysVisible: false,
-    nwARoadsVisible: false,
-    nwBRoadsVisible: false,
-    nwMinorRoadsVisible: false,
   };
-}
-
-function isBasemapMode(v: unknown): v is BasemapMode {
-  return v === 'map' || v === 'satellite' || v === 'clean';
 }
 
 export function loadLayerPreferences(): LayerPreferences {
@@ -235,17 +219,7 @@ export function loadLayerPreferences(): LayerPreferences {
       ukSelectedOperators: Array.isArray(obj.ukSelectedOperators)
         ? (obj.ukSelectedOperators as string[])
         : ['ALL'],
-      nwMotorwaysVisible:
-        typeof obj.nwMotorwaysVisible === 'boolean' ? obj.nwMotorwaysVisible : false,
-      nwARoadsVisible:
-        typeof obj.nwARoadsVisible === 'boolean' ? obj.nwARoadsVisible : false,
-      nwBRoadsVisible:
-        typeof obj.nwBRoadsVisible === 'boolean' ? obj.nwBRoadsVisible : false,
-      nwMinorRoadsVisible:
-        typeof obj.nwMinorRoadsVisible === 'boolean' ? obj.nwMinorRoadsVisible : false,
-      basemapMode: isBasemapMode(obj.basemapMode)
-        ? obj.basemapMode
-        : DEFAULT_LAYER_PREFERENCES.basemapMode,
+      basemapMode: normalizeBasemapMode(obj.basemapMode),
     };
   } catch {
     return { ...DEFAULT_LAYER_PREFERENCES };

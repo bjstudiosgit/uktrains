@@ -19,7 +19,7 @@ export interface ViewportCameraResult {
   zoom: number;
 }
 
-const WORLD_TILE_SIZE = 256;
+const WORLD_TILE_SIZE = 512;
 
 function latToMercatorY(lat: number): number {
   const sin = Math.sin((lat * Math.PI) / 180);
@@ -166,7 +166,7 @@ export function computeViewportCamera(
 
   const zoomY = Math.log2(usableH / (WORLD_TILE_SIZE * latFraction));
   const zoomX = Math.log2(usableW / (WORLD_TILE_SIZE * lngFraction));
-  const zoom = Math.min(18.5, Math.max(5.0, Math.min(zoomX, zoomY)));
+  const zoom = Math.min(18.5, Math.max(4.0, Math.min(zoomX, zoomY)));
 
   // Centre in Mercator space, then shift canvas centre by half the asymmetric padding
   // so the polygon geometric midpoint lands at the exact centre of [padding.left, safeW - padding.right]

@@ -1,12 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import {
-  Map,
-  useMap,
-  useApiIsLoaded,
-  useApiLoadingStatus,
-  APILoadingStatus,
-  type MapMouseEvent,
-} from '@vis.gl/react-google-maps';
+import { MapLibreView, useMap, type MapClickInfo } from '../lib/mapContext';
+import { MAP_STYLE_OPTIONS } from '../lib/mapStyles';
 import { MapOverlayMarker } from './MapOverlayMarker';
 import {
   Crosshair,
@@ -53,13 +47,6 @@ import {
   type BasemapMode,
   type LayerPreferences,
 } from '../lib/layerPreferences';
-import {
-  loadUkRoadsManifest,
-  type UkRoadClassId,
-  type UkRoadManifest,
-  type UkRoadSegmentRecord,
-} from '../lib/ukRoadsClient';
-import { UkRoadsOverlay, type UkRoadVisibilityState } from './UkRoadsOverlay';
 import { UkRailwayOverlay } from './UkRailwayOverlay';
 import { UkRailwayStationsOverlay } from './UkRailwayStationsOverlay';
 import {
@@ -196,8 +183,8 @@ const UK_NATIONAL_CAMERA_BOUNDS = {
 
 const UK_WIDE_PAN_BOUNDS = {
   north: 61.5,
-  south: 49.0,
-  east: 3.0,
+  south: 48.0,
+  east: 6.2,
   west: -11.0,
 };
 
@@ -212,62 +199,25 @@ function computeUkCamera(
 }
 
 /**
- * Standard civic map style: hides commercial business clutter while keeping landmarks,
- * parks, civic buildings, and transit stations visible.
- */
-const UK_MAP_STYLES: google.maps.MapTypeStyle[] = [
-  { featureType: 'poi.business', stylers: [{ visibility: 'off' }] },
-  { featureType: 'poi.park', stylers: [{ visibility: 'on' }] },
-  { featureType: 'poi.attraction', stylers: [{ visibility: 'on' }] },
-  { featureType: 'poi.medical', stylers: [{ visibility: 'on' }] },
-  { featureType: 'poi.government', stylers: [{ visibility: 'on' }] },
-  { featureType: 'poi.place_of_worship', stylers: [{ visibility: 'on' }] },
-  { featureType: 'poi.sports_complex', stylers: [{ visibility: 'on' }] },
-  { featureType: 'transit', stylers: [{ visibility: 'on' }] },
-];
-
-/**
- * Clean GIS basemap style: strips Google Maps POIs, transit icons, and labels so
- * transport infrastructure and live simulation layers stand out cleanly.
- */
-const CLEAN_UK_MAP_STYLES: google.maps.MapTypeStyle[] = [
-  { elementType: 'labels', stylers: [{ visibility: 'off' }] },
-  { featureType: 'poi', stylers: [{ visibility: 'off' }] },
-  { featureType: 'transit', stylers: [{ visibility: 'off' }] },
-  { featureType: 'landscape', elementType: 'geometry', stylers: [{ color: '#f3f5f7' }] },
-  { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#e9f0ec' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#cde5f2' }] },
-  { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#dde3ea' }] },
-  { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#f8fafc' }] },
-  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#cbd5e1' }] },
-  { featureType: 'administrative', stylers: [{ visibility: 'off' }] },
-];
-
-/**
- * Synchronises initial UK framing, Map | Satellite | Clean basemap styling, and
- * smooth viewport resize handling without resetting user pan/zoom on panel toggles.
+ * Synchronises initial UK framing and smooth viewport resize handling
+ * without resetting user pan/zoom on panel toggles.
  */
 const UkMapCameraFraming: React.FC<{
   containerRef: React.RefObject<HTMLDivElement | null>;
-  basemapMode: BasemapMode;
   sidebarOpen: boolean;
   playbackBarOpen: boolean;
   initialCameraOverride?: { lat: number; lng: number; zoom: number } | null;
 }> = ({
   containerRef,
-  basemapMode,
   sidebarOpen,
   playbackBarOpen,
   initialCameraOverride = null,
 }) => {
   const map = useMap();
   const hasInitializedRef = useRef(false);
-  const basemapModeRef = useRef(basemapMode);
   const sidebarOpenRef = useRef(sidebarOpen);
   const playbackBarOpenRef = useRef(playbackBarOpen);
   const lastSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
-  basemapModeRef.current = basemapMode;
   sidebarOpenRef.current = sidebarOpen;
   playbackBarOpenRef.current = playbackBarOpen;
 
@@ -277,40 +227,18 @@ const UkMapCameraFraming: React.FC<{
       const { width, height } = containerRef.current.getBoundingClientRect();
       if (width <= 0 || height <= 0) return;
 
-      const { center, zoom: fitZoom } = computeUkCamera(
-        width,
-        height,
-        sidebarOpenRef.current,
-        playbackBarOpenRef.current
-      );
-      const isClean = basemapModeRef.current === 'clean';
-      const isSatellite = basemapModeRef.current === 'satellite';
-
-      map.setMapTypeId(isSatellite ? 'satellite' : 'roadmap');
-      map.setOptions({
-        minZoom: 5,
-        maxZoom: 21,
-        draggable: true,
-        scrollwheel: true,
-        disableDoubleClickZoom: false,
-        keyboardShortcuts: true,
-        clickableIcons: false,
-        styles: isClean ? CLEAN_UK_MAP_STYLES : UK_MAP_STYLES,
-        restriction: { latLngBounds: UK_WIDE_PAN_BOUNDS, strictBounds: false },
-      });
-
       if (resetCamera) {
-        map.setCenter(center);
-        map.setZoom(fitZoom);
+        const { center, zoom: fitZoom } = computeUkCamera(
+          width,
+          height,
+          sidebarOpenRef.current,
+          playbackBarOpenRef.current
+        );
+        map.jumpTo({ center: [center.lng, center.lat], zoom: fitZoom });
       }
     },
     [map, containerRef]
   );
-
-  useEffect(() => {
-    if (!map) return;
-    syncMapFraming(false);
-  }, [map, basemapMode, sidebarOpen, playbackBarOpen, syncMapFraming]);
 
   useEffect(() => {
     if (!map) return;
@@ -322,9 +250,10 @@ const UkMapCameraFraming: React.FC<{
         lastSizeRef.current = { width: rect.width, height: rect.height };
       }
       if (initialCameraOverride) {
-        syncMapFraming(false);
-        map.setCenter({ lat: initialCameraOverride.lat, lng: initialCameraOverride.lng });
-        map.setZoom(initialCameraOverride.zoom);
+        map.jumpTo({
+          center: [initialCameraOverride.lng, initialCameraOverride.lat],
+          zoom: initialCameraOverride.zoom,
+        });
       } else {
         syncMapFraming(true);
       }
@@ -342,13 +271,7 @@ const UkMapCameraFraming: React.FC<{
         lastSizeRef.current = { width: rect.width, height: rect.height };
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(() => {
-          const prevCenter = map.getCenter();
-          if (typeof google !== 'undefined' && google.maps?.event) {
-            google.maps.event.trigger(map, 'resize');
-          }
-          if (prevCenter) {
-            map.setCenter(prevCenter);
-          }
+          map.resize();
         }, 40);
       });
       observer.observe(el);
@@ -399,34 +322,34 @@ const MapCameraController: React.FC<{
     const syncBounds = () => {
       const b = map.getBounds();
       if (!b) return;
-      const ne = b.getNorthEast();
-      const sw = b.getSouthWest();
       onBoundsChange?.({
-        north: ne.lat(),
-        south: sw.lat(),
-        east: ne.lng(),
-        west: sw.lng(),
+        north: b.getNorth(),
+        south: b.getSouth(),
+        east: b.getEast(),
+        west: b.getWest(),
       });
+    };
+
+    const handleMoveEnd = () => {
+      syncZoom();
+      syncBounds();
     };
 
     syncZoom();
     syncBounds();
-    const zoomListener = map.addListener('zoom_changed', syncZoom);
-    const idleListener = map.addListener('idle', () => {
-      syncZoom();
-      syncBounds();
-    });
+    map.on('zoom', syncZoom);
+    map.on('moveend', handleMoveEnd);
 
     cameraRef.current = {
       zoomToBounds: (bounds) => {
         const spanLat = Math.abs(bounds.north - bounds.south);
         const spanLng = Math.abs(bounds.east - bounds.west);
         if (spanLat < 0.0005 && spanLng < 0.0005) {
-          map.panTo({
-            lat: (bounds.north + bounds.south) / 2,
-            lng: (bounds.east + bounds.west) / 2,
+          map.easeTo({
+            center: [(bounds.east + bounds.west) / 2, (bounds.north + bounds.south) / 2],
+            zoom: Math.max(map.getZoom(), 14),
+            duration: 350,
           });
-          map.setZoom(Math.max(map.getZoom() ?? 12, 15));
           return;
         }
         const el = containerRef.current;
@@ -439,30 +362,31 @@ const MapCameraController: React.FC<{
               playbackBarOpenRef.current
             );
             const { center, zoom } = computeViewportCamera(bounds, width, height, padding);
-            map.setCenter(center);
-            map.setZoom(zoom);
+            map.easeTo({ center: [center.lng, center.lat], zoom, duration: 350 });
             return;
           }
         }
-        map.fitBounds(bounds, 56);
+        map.fitBounds(
+          [
+            [bounds.west, bounds.south],
+            [bounds.east, bounds.north],
+          ],
+          { padding: 56, duration: 350 }
+        );
       },
-      focusPosition: (pos, minZoom = 14.5) => {
-        map.panTo(pos);
-        const currentZoom = map.getZoom() ?? 10.5;
-        if (currentZoom < minZoom) {
-          map.setZoom(minZoom);
-        }
+      focusPosition: (pos, minZoom = 13.5) => {
+        const targetZoom = Math.max(map.getZoom(), minZoom);
+        map.easeTo({ center: [pos.lng, pos.lat], zoom: targetZoom, duration: 350 });
       },
       panTo: (pos) => {
-        map.panTo(pos);
+        map.easeTo({ center: [pos.lng, pos.lat], duration: 300 });
       },
       setView: (pos, zoom) => {
-        map.setCenter(pos);
-        map.setZoom(zoom);
+        map.easeTo({ center: [pos.lng, pos.lat], zoom, duration: 350 });
       },
       getCenter: () => {
         const c = map.getCenter();
-        return c ? { lat: c.lat(), lng: c.lng() } : null;
+        return c ? { lat: c.lat, lng: c.lng } : null;
       },
       getZoom: () => {
         const z = map.getZoom();
@@ -471,8 +395,8 @@ const MapCameraController: React.FC<{
     };
 
     return () => {
-      zoomListener.remove();
-      idleListener.remove();
+      map.off('zoom', syncZoom);
+      map.off('moveend', handleMoveEnd);
       cameraRef.current = null;
     };
   }, [map, cameraRef, containerRef, onZoomChange, onBoundsChange]);
@@ -494,8 +418,7 @@ const RecenterButton: React.FC<{
     if (!map || !containerRef.current) return;
     const { width, height } = containerRef.current.getBoundingClientRect();
     const { center, zoom } = computeUkCamera(width, height, sidebarOpen);
-    map.setCenter(center);
-    map.setZoom(zoom);
+    map.easeTo({ center: [center.lng, center.lat], zoom, duration: 400 });
   }, [map, containerRef, sidebarOpen]);
 
   return (
@@ -523,8 +446,6 @@ const RecenterButton: React.FC<{
 };
 
 export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation }) => {
-  const isLoaded = useApiIsLoaded();
-  const apiStatus = useApiLoadingStatus();
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   // Pin & Greater Manchester boundary notice state (used by GM Public Transport Access picker)
@@ -563,17 +484,14 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
   const [transitLoading, setTransitLoading] = useState<boolean>(false);
   const [transitError, setTransitError] = useState<string | null>(null);
 
-  // UK National Rail & Road manifests and selection state
-  const [ukRoadManifest, setUkRoadManifest] = useState<UkRoadManifest | null>(null);
+  // UK National Rail manifests and selection state
   const [ukRailManifest, setUkRailManifest] = useState<UkRailManifest | null>(null);
   const [ukRailTimetableManifest, setUkRailTimetableManifest] =
     useState<UkTimetableManifest | null>(null);
   const [loadingUkRailLayers, setLoadingUkRailLayers] = useState<UkRailLayerId[]>([]);
-  const [loadingUkRoadLayers, setLoadingUkRoadLayers] = useState<UkRoadClassId[]>([]);
   const [selectedUkRailSegment, setSelectedUkRailSegment] =
     useState<UkRailSegmentRecord | null>(null);
   const [selectedUkStation, setSelectedUkStation] = useState<UkRailwayStation | null>(null);
-  const [selectedUkRoad, setSelectedUkRoad] = useState<UkRoadSegmentRecord | null>(null);
 
   // Greater Manchester transit filtering & selection
   const [transitSearch, setTransitSearch] = useState<string>('');
@@ -663,7 +581,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
   const [hoveredAccessCell, setHoveredAccessCell] = useState<AccessHeatmapCell | null>(null);
 
   // Map camera & modal visibility
-  const [mapZoom, setMapZoom] = useState<number>(6);
+  const [mapZoom, setMapZoom] = useState<number>(5.1);
   const [mapBounds, setMapBounds] = useState<{
     north: number;
     south: number;
@@ -818,10 +736,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
     let n = 0;
     if (prefs.englishRegionsVisible) n += 1;
     if (prefs.countiesVisible) n += 1;
-    if (prefs.nwMotorwaysVisible) n += 1;
-    if (prefs.nwARoadsVisible) n += 1;
-    if (prefs.nwBRoadsVisible) n += 1;
-    if (prefs.nwMinorRoadsVisible) n += 1;
     if (prefs.busStopsVisible) n += 1;
     if (prefs.busRoutesVisible) n += 1;
     if (prefs.tramStopsVisible) n += 1;
@@ -858,7 +772,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
     setSelectedCeremonialCounty(null);
     setSelectedUkRailSegment(null);
     setSelectedUkStation(null);
-    setSelectedUkRoad(null);
     setSelectedUkCorridor(null);
     setSelectedUkOperator(null);
     setSelectedUkTrain(null);
@@ -898,21 +811,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
       prefs.ukRailSidingsVisible,
       prefs.ukRailHeritageVisible,
       prefs.ukRailOtherVisible,
-    ]
-  );
-
-  const ukRoadVisibility = useMemo<UkRoadVisibilityState>(
-    () => ({
-      motorways: Boolean(prefs.nwMotorwaysVisible),
-      a_roads: Boolean(prefs.nwARoadsVisible),
-      b_roads: Boolean(prefs.nwBRoadsVisible),
-      minor_roads: Boolean(prefs.nwMinorRoadsVisible),
-    }),
-    [
-      prefs.nwMotorwaysVisible,
-      prefs.nwARoadsVisible,
-      prefs.nwBRoadsVisible,
-      prefs.nwMinorRoadsVisible,
     ]
   );
 
@@ -994,11 +892,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
         .then(setUkRailManifest)
         .catch((err) => console.error('Failed to load UK rail manifest:', err));
     }
-    if (!ukRoadManifest) {
-      void loadUkRoadsManifest()
-        .then(setUkRoadManifest)
-        .catch((err) => console.error('Failed to load UK road manifest:', err));
-    }
     if (!ukRailTimetableManifest) {
       void fetchUkRailTimetableManifest()
         .then(setUkRailTimetableManifest)
@@ -1013,7 +906,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
     dataCoverageOpen,
     methodologyOpen,
     ukRailManifest,
-    ukRoadManifest,
     ukRailTimetableManifest,
     londonBusMeta,
   ]);
@@ -1087,7 +979,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
           simTimeRef.current = 30600;
         }
         setActiveQuickLocationId('london');
-        mapCameraRef.current?.setView({ lat: 51.5074, lng: -0.105 }, 11.8);
+        mapCameraRef.current?.setView({ lat: 51.5074, lng: -0.105 }, 10.9);
       } else if (preset === 'uk-metros') {
         const manchesterLoc =
           UK_QUICK_LOCATIONS.find((l) => l.id === 'greater-manchester') ?? UK_QUICK_LOCATIONS[2];
@@ -1161,7 +1053,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
         if (!isMobileViewport()) setSimPanelOpen(true);
         jumpMorningIfInitial();
         setActiveQuickLocationId('london');
-        mapCameraRef.current?.setView({ lat: 51.5074, lng: -0.105 }, 11.2);
+        mapCameraRef.current?.setView({ lat: 51.5074, lng: -0.105 }, 10.3);
         return;
       }
 
@@ -1175,7 +1067,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
         if (!isMobileViewport()) setSimPanelOpen(true);
         jumpMorningIfInitial();
         setActiveQuickLocationId('london');
-        mapCameraRef.current?.setView({ lat: 51.5074, lng: -0.105 }, 11.8);
+        mapCameraRef.current?.setView({ lat: 51.5074, lng: -0.105 }, 10.9);
         return;
       }
 
@@ -1201,14 +1093,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
         return;
       }
 
-      if (networkId === 'uk-roads') {
-        setPrefs((p) => ({ ...p, nwMotorwaysVisible: true, nwARoadsVisible: true }));
-        const ukLoc = UK_QUICK_LOCATIONS[0];
-        setActiveQuickLocationId(ukLoc.id);
-        mapCameraRef.current?.setView(ukLoc.center, ukLoc.zoom);
-        return;
-      }
-
       const metroMeta = UK_METRO_SYSTEM_META_MAP[networkId as UkMetroSystemId];
       if (metroMeta) {
         setPrefs((p) => ({
@@ -1223,7 +1107,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
         jumpMorningIfInitial();
         mapCameraRef.current?.setView(
           { lat: metroMeta.center[0], lng: metroMeta.center[1] },
-          metroMeta.zoom
+          Math.max(5, metroMeta.zoom - 0.9)
         );
       }
     },
@@ -1257,14 +1141,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
     }
     if (prefs.busSimVisible || prefs.busRoutesVisible || prefs.busStopsVisible) {
       networks.push('Bee Network Buses');
-    }
-    if (
-      prefs.nwMotorwaysVisible ||
-      prefs.nwARoadsVisible ||
-      prefs.nwBRoadsVisible ||
-      prefs.nwMinorRoadsVisible
-    ) {
-      networks.push('UK Roads');
     }
 
     const nearestQuick =
@@ -1466,7 +1342,10 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
   const handleFocusUkMetroCity = useCallback((systemId: UkMetroSystemId) => {
     const meta = UK_METRO_SYSTEM_META_MAP[systemId];
     if (!meta) return;
-    mapCameraRef.current?.setView({ lat: meta.center[0], lng: meta.center[1] }, meta.zoom);
+    mapCameraRef.current?.setView(
+      { lat: meta.center[0], lng: meta.center[1] },
+      Math.max(5, meta.zoom - 0.9)
+    );
   }, []);
 
   const handleTubeCountsUpdate = useCallback(
@@ -1795,17 +1674,17 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
 
   const panToLondonIfOutside = useCallback(() => {
     const center = mapCameraRef.current?.getCenter();
-    const zoom = mapCameraRef.current?.getZoom() ?? 6;
+    const zoom = mapCameraRef.current?.getZoom() ?? 5.1;
     const outsideLondon =
       !center ||
       center.lat < 51.18 ||
       center.lat > 51.8 ||
       center.lng < -0.65 ||
       center.lng > 0.45 ||
-      zoom < 9.5;
+      zoom < 8.5;
     if (outsideLondon) {
       setActiveQuickLocationId('london');
-      mapCameraRef.current?.setView({ lat: 51.5074, lng: -0.105 }, 11.6);
+      mapCameraRef.current?.setView({ lat: 51.5074, lng: -0.105 }, 10.7);
     }
   }, []);
 
@@ -2729,12 +2608,10 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
   }, [selectedTransitVariant, anySimVisible, selectedSimVehicle, transitVariantsById]);
 
   const handleMapClick = useCallback(
-    (event: MapMouseEvent) => {
+    (info: MapClickInfo) => {
       if (publicTransportAccessVisible) return;
-      const latLng = event.detail.latLng;
-      if (!latLng) return;
 
-      const point: LatLngPoint = { lat: latLng.lat, lng: latLng.lng };
+      const point: LatLngPoint = { lat: info.lat, lng: info.lng };
       const insideUkBounds =
         point.lat >= UK_WIDE_PAN_BOUNDS.south &&
         point.lat <= UK_WIDE_PAN_BOUNDS.north &&
@@ -2755,51 +2632,25 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
     onSelectLocation?.(null);
   }, [onSelectLocation]);
 
-  if (apiStatus === APILoadingStatus.FAILED || apiStatus === APILoadingStatus.AUTH_FAILURE) {
-    return (
-      <div className="flex h-full w-full items-center justify-center bg-slate-100 p-6 text-slate-800">
-        <div className="max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm space-y-2">
-          <AlertTriangle className="mx-auto h-8 w-8 text-amber-600" />
-          <h2 className="text-base font-semibold">Unable to load BJStudio UK Transport Map</h2>
-          <p className="text-sm text-slate-600">
-            Please verify your Google Maps API key configuration and active quota.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isLoaded) {
-    return (
-      <div className="flex h-full w-full items-center justify-center bg-slate-100 text-teal-800">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="h-8 w-8 animate-spin" />
-          <span className="text-sm font-medium tracking-wide">Loading UK Transport Map…</span>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-slate-100">
       {/* Top Toolbar: Branding, Layers, Quick City Nav, Map Style & Global Controls */}
       <header
         aria-label="Application toolbar"
-        className="z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3.5"
+        className="z-30 flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-4 backdrop-blur-md"
       >
         {/* Left: Brand, Layers Panel Toggle, Clear & Quick City Nav */}
         <div className="flex min-w-0 items-center gap-1.5">
-          <div className="flex shrink-0 items-center gap-2 pr-1">
-            <span aria-hidden="true" className="h-4 w-1 shrink-0 rounded-full bg-teal-600" />
-            <h1 className="truncate text-[13px] font-semibold tracking-tight text-slate-900">
+          <div className="flex shrink-0 items-center pr-1.5">
+            <h1 className="truncate text-[13.5px] font-semibold tracking-tight text-slate-900">
               <span className="font-bold text-teal-700">BJStudio</span>{' '}
-              <span className="hidden sm:inline font-medium text-slate-700">UK Transport Map</span>
+              <span className="hidden sm:inline font-medium text-slate-600">UK Transport Map</span>
             </h1>
           </div>
 
           <span
             aria-hidden="true"
-            className="hidden md:block h-4 w-px shrink-0 bg-slate-200 mx-0.5"
+            className="hidden md:block h-4 w-px shrink-0 bg-slate-200/90 mx-0.5"
           />
 
           <button
@@ -2807,10 +2658,10 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
             onClick={() => setPanelOpen((prev) => !prev)}
             aria-expanded={panelOpen}
             title={panelOpen ? 'Hide Map Layers panel' : 'Show Map Layers panel'}
-            className={`hidden md:inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+            className={`hidden md:inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer ${
               panelOpen
                 ? 'bg-slate-100 text-slate-950'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
             }`}
           >
             {panelOpen ? (
@@ -2820,7 +2671,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
             )}
             <span>Layers</span>
             {activeLayerCount > 0 && (
-              <span className="rounded-full bg-teal-600/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-800 tabular-nums leading-none">
+              <span className="font-mono text-[11px] font-semibold text-teal-700 tabular-nums">
                 {activeLayerCount}
               </span>
             )}
@@ -2831,7 +2682,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
               type="button"
               onClick={handleClearAllLayers}
               title={`Clear all ${activeLayerCount} active map layers`}
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-rose-600 transition-colors duration-150 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden lg:inline">Clear</span>
@@ -2848,20 +2699,9 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
         <div
           role="group"
           aria-label="Map background style"
-          className="inline-flex shrink-0 items-center rounded-lg bg-slate-100 p-0.5 text-[11px] font-medium"
+          className="inline-flex shrink-0 items-center rounded-[10px] bg-slate-200/60 p-[3px] text-[11.5px] font-medium"
         >
-          {(
-            [
-              { id: 'map', label: 'Map', title: 'Standard Google Map with civic landmarks' },
-              { id: 'satellite', label: 'Satellite', title: 'Aerial satellite imagery' },
-              {
-                id: 'clean',
-                label: 'Clean',
-                title:
-                  'Clean GIS basemap — hides Google place icons, transit badges, and road labels',
-              },
-            ] as const
-          ).map((item) => {
+          {MAP_STYLE_OPTIONS.map((item) => {
             const active = basemapMode === item.id;
             return (
               <button
@@ -2870,9 +2710,9 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
                 aria-pressed={active}
                 title={item.title}
                 onClick={() => handleChangeBasemapMode(item.id)}
-                className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+                className={`rounded-[7px] px-2.5 py-1 transition-all duration-150 cursor-pointer ${
                   active
-                    ? 'bg-white font-semibold text-slate-950 shadow-2xs'
+                    ? 'bg-white font-semibold text-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -2892,7 +2732,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
                 setWelcomeCollapsed(false);
               }}
               title="About BJStudio UK Transport Map"
-              className="hidden lg:inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              className="hidden lg:inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 transition-colors duration-150 hover:bg-slate-100/80 hover:text-slate-900 cursor-pointer"
             >
               <Compass className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
               <span>About</span>
@@ -2907,7 +2747,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
               mapCameraRef.current?.setView(ukLoc.center, ukLoc.zoom);
             }}
             title="Reset to full United Kingdom view"
-            className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+            className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 transition-colors duration-150 hover:bg-slate-100/80 hover:text-slate-900 cursor-pointer"
           >
             <Crosshair className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
             <span className="hidden xl:inline">Reset view</span>
@@ -2925,10 +2765,10 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
             }}
             aria-expanded={dataCoverageOpen}
             title="Coverage & Network Statistics"
-            className={`hidden md:inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors cursor-pointer ${
+            className={`hidden md:inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer ${
               dataCoverageOpen
                 ? 'bg-slate-100 text-slate-950'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
             }`}
           >
             <Database className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
@@ -2947,10 +2787,10 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
             }}
             aria-expanded={methodologyOpen}
             title="Sources & Methodology"
-            className={`hidden md:inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors cursor-pointer ${
+            className={`hidden md:inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer ${
               methodologyOpen
                 ? 'bg-slate-100 text-slate-950'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
             }`}
           >
             <Info className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
@@ -2962,7 +2802,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
             onClick={handleOpenShare}
             aria-expanded={sharePopoverOpen}
             title="Share current map location, layers, and simulation clock"
-            className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
               sharePopoverOpen
                 ? 'bg-teal-800 text-white'
                 : 'bg-teal-700 text-white hover:bg-teal-800'
@@ -2974,7 +2814,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
 
           <span
             aria-hidden="true"
-            className="hidden md:block h-4 w-px shrink-0 bg-slate-200 mx-0.5"
+            className="hidden md:block h-4 w-px shrink-0 bg-slate-200/90 mx-0.5"
           />
 
           <button
@@ -2984,10 +2824,10 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
             title={
               simPanelOpen ? 'Hide Transport Simulation panel' : 'Show Transport Simulation panel'
             }
-            className={`hidden md:inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+            className={`hidden md:inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer ${
               simPanelOpen
                 ? 'bg-slate-100 text-slate-950'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
             }`}
           >
             <Train className="h-3.5 w-3.5 text-slate-700" aria-hidden="true" />
@@ -2998,7 +2838,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
               ukMetroSimVisible ||
               tramSimVisible ||
               busSimVisible) && (
-              <span className="rounded-md bg-teal-600/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-800 tabular-nums leading-none">
+              <span className="font-mono text-[11px] font-semibold text-teal-700 tabular-nums">
                 {(
                   (prefs.trainSimVisible ? ukTrainCounts.ukTotal : 0) +
                   (tubeSimVisible ? tubeActiveCounts.total : 0) +
@@ -3021,34 +2861,25 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
       {/* Main 3-Column Workspace: [Left Panel (order-1) | Centre Map (order-2) | Right Simulation Panel (order-3)] */}
       <div className="relative flex flex-1 min-h-0 w-full overflow-hidden">
         <div ref={containerRef} className="order-2 relative flex-1 min-w-0 h-full overflow-hidden">
-          <Map
+          <MapLibreView
             defaultCenter={
               parsedShare.camera
                 ? { lat: parsedShare.camera.lat, lng: parsedShare.camera.lng }
                 : { lat: 55.3781, lng: -3.436 }
             }
-            defaultZoom={parsedShare.camera ? parsedShare.camera.zoom : 6}
-            mapTypeId={basemapMode === 'satellite' ? 'satellite' : 'roadmap'}
-            styles={basemapMode === 'clean' ? CLEAN_UK_MAP_STYLES : UK_MAP_STYLES}
-            clickableIcons={false}
-            isFractionalZoomEnabled={true}
-            gestureHandling="greedy"
-            draggable={true}
-            scrollwheel={true}
-            disableDoubleClickZoom={false}
-            keyboardShortcuts={true}
-            mapTypeControl={false}
-            fullscreenControl={true}
-            zoomControl={true}
-            streetViewControl={false}
-            cameraControl={false}
+            defaultZoom={parsedShare.camera ? parsedShare.camera.zoom : 5.1}
+            basemapMode={basemapMode}
+            maxBounds={[
+              [UK_WIDE_PAN_BOUNDS.west, UK_WIDE_PAN_BOUNDS.south],
+              [UK_WIDE_PAN_BOUNDS.east, UK_WIDE_PAN_BOUNDS.north],
+            ]}
+            minZoom={4}
+            maxZoom={19}
             onClick={handleMapClick}
-            internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
             className="h-full w-full"
           >
             <UkMapCameraFraming
               containerRef={containerRef}
-              basemapMode={basemapMode}
               sidebarOpen={false}
               playbackBarOpen={false}
               initialCameraOverride={parsedShare.camera}
@@ -3156,19 +2987,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
                 setSelectedUkStation(st);
                 if (st) openPanelOnTab('data');
               }}
-            />
-
-            {/* UK Road Network Overlay (Motorways, A Roads, B Roads, Minor Roads) */}
-            <UkRoadsOverlay
-              visibility={ukRoadVisibility}
-              basemapMode={prefs.basemapMode}
-              selectedSegment={selectedUkRoad}
-              onSelectSegment={(road) => {
-                setSelectedUkRoad(road);
-                if (road) openPanelOnTab('data');
-              }}
-              onManifestLoaded={setUkRoadManifest}
-              onLoadingChange={setLoadingUkRoadLayers}
             />
 
             {/* National UK Train Simulation Overlay (36 TOCs, 22,732 daily scheduled trains) */}
@@ -3586,7 +3404,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
               sidebarOpen={false}
               onFocusCityCentre={handleFocusCityCentre}
             />
-          </Map>
+          </MapLibreView>
 
           {/* On-map Simulation Clock & Live Network Stats HUD (unobstructed top-left overlay) */}
           {anyClockSimVisible &&
@@ -3753,18 +3571,12 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
                 <div
                   role="region"
                   aria-label="On-map simulation clock and live network stats"
-                  className="pointer-events-auto absolute top-3 left-3 z-20 min-w-[236px] max-w-[300px] rounded-xl border border-slate-700/80 bg-slate-900/95 px-3.5 py-2.5 text-white shadow-xl ring-1 ring-black/30 backdrop-blur-md"
+                  className="pointer-events-auto absolute top-3.5 left-3.5 z-20 min-w-[238px] max-w-[300px] rounded-2xl border border-white/10 bg-slate-900/90 px-4 py-3 text-white shadow-[0_16px_38px_-12px_rgba(15,23,42,0.42)] backdrop-blur-xl"
                 >
                   {/* Top row: Date, Speed, Clock & Play/Pause */}
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex flex-col">
-                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        <span
-                          aria-hidden="true"
-                          className={`h-2 w-2 rounded-full ${
-                            simPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-                          }`}
-                        />
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
                         <Clock className="h-3 w-3 text-slate-400" aria-hidden="true" />
                         <span>
                           {trainSimVisible ||
@@ -3774,15 +3586,16 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
                             ? 'Wed 25 Nov 2026'
                             : formatUkDateShort(simDate)}
                         </span>
-                        <span className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[9.5px] font-bold text-rose-400 leading-none">
+                        <span className="text-slate-600">·</span>
+                        <span className="font-mono text-[10.5px] font-semibold text-teal-300 tabular-nums">
                           {simSpeed}×
                         </span>
                       </div>
                       <div className="mt-1 flex items-baseline gap-1.5">
-                        <span className="font-mono text-[22px] font-black tracking-tight text-white tabular-nums leading-none">
+                        <span className="font-mono text-[22px] font-semibold tracking-tight text-white tabular-nums leading-none">
                           {hh}:{mm}:{ss}
                         </span>
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                        <span className="text-[10.5px] font-medium text-slate-400">
                           {trainSimVisible ||
                           tubeSimVisible ||
                           londonBusSimVisible ||
@@ -3798,38 +3611,38 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
                       onClick={() => setSimPlaying((prev) => !prev)}
                       title={simPlaying ? 'Pause simulation' : 'Resume simulation'}
                       aria-label={simPlaying ? 'Pause simulation' : 'Resume simulation'}
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer ${
                         simPlaying
-                          ? 'bg-rose-600 text-white hover:bg-rose-500'
-                          : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                          ? 'bg-white/12 text-white hover:bg-white/20'
+                          : 'bg-teal-600 text-white hover:bg-teal-500'
                       }`}
                     >
                       {simPlaying ? (
                         <Pause className="h-4 w-4 fill-current" />
                       ) : (
-                        <Play className="h-4 w-4 fill-current" />
+                        <Play className="h-4 w-4 fill-current translate-x-[0.5px]" />
                       )}
                     </button>
                   </div>
 
                   {/* Live network stats cleanly underneath the time */}
-                  <div className="mt-2.5 grid grid-cols-2 gap-2.5 border-t border-slate-700/80 pt-2">
+                  <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/10 pt-2.5">
                     <div className="min-w-0">
-                      <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 truncate">
+                      <div className="text-[10.5px] font-medium text-slate-400 truncate">
                         {primaryCountLabel}
                       </div>
-                      <div className="mt-0.5 font-mono text-[15px] font-bold text-white tabular-nums leading-tight">
+                      <div className="mt-0.5 font-mono text-[15px] font-semibold text-white tabular-nums leading-tight">
                         {totalVehiclesOnNetwork.toLocaleString('en-GB')}
                       </div>
                     </div>
 
-                    <div className="min-w-0 border-l border-slate-700/80 pl-2.5">
-                      <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 truncate">
+                    <div className="min-w-0 border-l border-white/10 pl-3">
+                      <div className="text-[10.5px] font-medium text-slate-400 truncate">
                         {secondaryLabel}
                       </div>
-                      <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[15px] font-bold text-teal-300 tabular-nums leading-tight">
+                      <div className="mt-0.5 flex items-baseline gap-1 font-mono text-[15px] font-semibold text-teal-300 tabular-nums leading-tight">
                         <span>{secondaryValue.toLocaleString('en-GB')}</span>
-                        <span className="text-[10.5px] font-medium text-slate-400">
+                        <span className="text-[11px] font-normal text-slate-400">
                           / {secondaryTotal.toLocaleString('en-GB')}
                         </span>
                       </div>
@@ -3838,7 +3651,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
 
                   {/* Per-mode breakdown when multiple transport networks are active */}
                   {enabledModeItems.length > 1 && (
-                    <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-slate-800/90 pt-1.5 text-[10px] tabular-nums">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-white/10 pt-2 text-[10.5px] tabular-nums">
                       {enabledModeItems.map((m) => (
                         <div key={m.id} className="inline-flex items-center gap-1">
                           <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
@@ -3917,7 +3730,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
             </div>
           )}
 
-          {/* Collapsible Public Beta v0.1 Welcome Panel */}
+          {/* Collapsible Public Beta v0.2 Welcome Panel */}
           {!selectedPoint && (
             <WelcomePanel
               isOpen={welcomeOpen}
@@ -3973,7 +3786,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
                           Coverage &amp; Network Statistics
                         </h2>
                         <p className="text-[10.5px] text-slate-500">
-                          Verified from loaded datasets · Complete UK rail, roads, 11 urban rail,
+                          Verified from loaded datasets · Complete UK rail, 11 urban rail,
                           London &amp; GM buses
                         </p>
                       </div>
@@ -3991,7 +3804,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
                     <DataCoverageSection
                       embedded
                       ukRailManifest={ukRailManifest}
-                      ukRoadManifest={ukRoadManifest}
                       ukRailTimetableManifest={ukRailTimetableManifest}
                       tubeNetworkMeta={tubeNetworkMeta}
                       londonBusMeta={londonBusMeta}
@@ -4022,7 +3834,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
             isOpen={methodologyOpen}
             onClose={() => setMethodologyOpen(false)}
             ukRailManifest={ukRailManifest}
-            ukRoadManifest={ukRoadManifest}
             ukRailTimetableManifest={ukRailTimetableManifest}
             tubeNetworkMeta={tubeNetworkMeta}
             londonBusMeta={londonBusMeta}
@@ -4137,27 +3948,6 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
               }
             }}
             ukTrainByOperatorCounts={ukTrainByOperatorCounts}
-            nwMotorwaysVisible={prefs.nwMotorwaysVisible}
-            onToggleNwMotorwaysVisible={(next) =>
-              setPrefs((p) => ({ ...p, nwMotorwaysVisible: next }))
-            }
-            nwARoadsVisible={prefs.nwARoadsVisible}
-            onToggleNwARoadsVisible={(next) => setPrefs((p) => ({ ...p, nwARoadsVisible: next }))}
-            nwBRoadsVisible={prefs.nwBRoadsVisible}
-            onToggleNwBRoadsVisible={(next) => setPrefs((p) => ({ ...p, nwBRoadsVisible: next }))}
-            nwMinorRoadsVisible={prefs.nwMinorRoadsVisible}
-            onToggleNwMinorRoadsVisible={(next) =>
-              setPrefs((p) => ({ ...p, nwMinorRoadsVisible: next }))
-            }
-            ukRoadManifest={ukRoadManifest}
-            loadingUkRoadLayers={loadingUkRoadLayers}
-            selectedUkRoad={selectedUkRoad}
-            onClearUkRoad={() => setSelectedUkRoad(null)}
-            onZoomToUkRoad={(road) => {
-              if (!Array.isArray(road.coords) || road.coords.length === 0) return;
-              const [south, west, north, east] = road.bbox;
-              mapCameraRef.current?.zoomToBounds({ north, south, east, west });
-            }}
             onRefreshOfficialTransitFeeds={handleRefreshOfficialTransitFeeds}
             onUploadLocalTransitFeeds={handleUploadLocalTransitFeeds}
             tramSimVisible={tramSimVisible}
@@ -4513,24 +4303,29 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
           </nav>
         )}
 
-      {/* Slim Public Beta v0.1 release footer */}
+      {/* Slim Public Beta v0.2 release footer */}
       <footer
         aria-label="Release information"
-        className="z-20 flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-3.5 py-1 text-[10.5px] text-slate-500"
+        className="z-20 flex shrink-0 items-center justify-between gap-3 border-t border-slate-200/80 bg-white/95 px-4 py-1.5 text-[11px] text-slate-500"
       >
         <div className="flex min-w-0 items-center gap-2 truncate">
           <span className="font-semibold text-slate-800 shrink-0">
-            BJStudio UK Transport Map | Public Beta v0.1
+            BJStudio UK Transport Map
           </span>
-          <span aria-hidden="true" className="hidden md:inline text-slate-300">
+          <span aria-hidden="true" className="text-slate-300">
             ·
           </span>
-          <span className="hidden md:inline truncate text-slate-500">
-            An interactive visualisation of Britain&apos;s transport infrastructure and scheduled
-            transport movements.
+          <span className="font-medium text-slate-600 shrink-0">
+            Public Beta v0.2
+          </span>
+          <span aria-hidden="true" className="hidden sm:inline text-slate-300">
+            ·
+          </span>
+          <span className="hidden sm:inline font-medium text-teal-700 shrink-0">
+            The Open Source Mapping Update
           </span>
         </div>
-        <div className="hidden sm:flex shrink-0 items-center gap-2.5 text-[10px]">
+        <div className="hidden sm:flex shrink-0 items-center gap-2.5 text-[11px]">
           <button
             type="button"
             onClick={() => {
@@ -4538,7 +4333,7 @@ export const UkTransportMap: React.FC<UkTransportMapProps> = ({ onSelectLocation
               setSharePopoverOpen(false);
               setMethodologyOpen(true);
             }}
-            className="text-slate-500 hover:text-slate-900 hover:underline cursor-pointer"
+            className="text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
           >
             Sources &amp; attribution
           </button>

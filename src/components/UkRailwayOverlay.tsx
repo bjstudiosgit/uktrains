@@ -1,6 +1,15 @@
-import React, { useEffect, useRef } from 'react';
-import { useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
+import React, { useCallback, useEffect, useRef } from 'react';
+import type { ExpressionSpecification, MapMouseEvent } from 'maplibre-gl';
 import type { BasemapMode } from '../lib/layerPreferences';
+import { isDarkBasemapMode } from '../lib/mapStyles';
+import {
+  addLayerInSlot,
+  isMapStyleReady,
+  markMapClickConsumed,
+  safeRemoveLayersAndSources,
+  upsertGeoJsonSource,
+  useMapContext,
+} from '../lib/mapContext';
 import {
   fetchUkRailManifest,
   fetchUkRailOverview,
@@ -14,6 +23,7 @@ import {
   type UkRailSegmentRecord,
   type UkRailVisibilityState,
 } from '../lib/ukRailClient';
+import { EUROSTAR_CONTINENTAL_RAIL_SEGMENTS } from '../lib/eurostarData';
 
 export interface UkRailwayOverlayProps {
   visibility: UkRailVisibilityState;
@@ -33,64 +43,57 @@ const LAYER_DRAW_ORDER: readonly UkRailLayerId[] = [
   'main',
 ];
 
-const MAX_CANVAS_PIXEL_SIDE = 2400;
-const STROKE_BATCH_SIZE = 2000;
-const TILE_ZOOM_THRESHOLD = 9.0;
+// MapLibre 512px zoom 8.0 corresponds to legacy 256px zoom 9.0
+const TILE_ZOOM_THRESHOLD = 8.0;
 
-const PI_OVER_4 = 0.7853981633974483;
-const DEG_TO_HALF_RAD = 0.008726646259971648;
+const SRC_ID = 'bj-uk-rail-src';
+const SEL_SRC_ID = 'bj-uk-rail-sel-src';
+const ALL_LAYER_IDS = [
+  ...LAYER_DRAW_ORDER.flatMap((cls) => [`bj-uk-rail-${cls}-casing`, `bj-uk-rail-${cls}`]),
+  'bj-uk-rail-sel-halo',
+  'bj-uk-rail-sel-core',
+  'bj-uk-rail-sel-dash',
+];
+const CLICK_LAYER_IDS = LAYER_DRAW_ORDER.map((cls) => `bj-uk-rail-${cls}`);
 
-function inlineMercY(lat: number): number {
-  return Math.log(Math.tan(PI_OVER_4 + lat * DEG_TO_HALF_RAD));
+const WIDTH_STOPS: Record<UkRailLayerId, readonly [number, number, number, number]> = {
+  main: [1.6, 2.2, 3.0, 3.9],
+  branch: [1.15, 1.6, 2.2, 2.85],
+  heritage: [1.1, 1.5, 2.15, 2.75],
+  freight: [1.1, 1.5, 2.05, 2.65],
+  other: [1.0, 1.4, 1.85, 2.25],
+  sidings: [0.75, 1.0, 1.35, 1.7],
+};
+
+function buildWidthExpression(cls: UkRailLayerId, extraWidth = 0): ExpressionSpecification {
+  const [z45, z7, z10, z13] = WIDTH_STOPS[cls];
+  return [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    4.5,
+    Number((z45 + extraWidth).toFixed(2)),
+    7,
+    Number((z7 + extraWidth).toFixed(2)),
+    10,
+    Number((z10 + extraWidth).toFixed(2)),
+    13,
+    Number((z13 + extraWidth).toFixed(2)),
+  ];
 }
 
-function pointToSegmentDistSq(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number
-): number {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq === 0) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
-  let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
-  if (t < 0) t = 0;
-  else if (t > 1) t = 1;
-  const projX = ax + t * dx;
-  const projY = ay + t * dy;
-  return (px - projX) * (px - projX) + (py - projY) * (py - projY);
-}
-
-function getStrokeWidth(cls: UkRailLayerId, zoom: number): number {
-  if (zoom < 7) {
-    if (cls === 'main') return 1.85;
-    if (cls === 'branch') return 1.3;
-    if (cls === 'sidings') return 0.85;
-    return 1.25;
-  }
-  if (zoom < 10) {
-    if (cls === 'main') return 2.4;
-    if (cls === 'branch') return 1.75;
-    if (cls === 'sidings') return 1.05;
-    return 1.55;
-  }
-  if (zoom < 13) {
-    if (cls === 'main') return 3.1;
-    if (cls === 'branch') return 2.25;
-    if (cls === 'heritage') return 2.2;
-    if (cls === 'freight') return 2.1;
-    if (cls === 'other') return 1.85;
-    return 1.35;
-  }
-  if (cls === 'main') return 3.9;
-  if (cls === 'branch') return 2.85;
-  if (cls === 'heritage') return 2.75;
-  if (cls === 'freight') return 2.65;
-  if (cls === 'other') return 2.25;
-  return 1.7;
+function segToFeature(seg: UkRailSegmentRecord): GeoJSON.Feature<GeoJSON.LineString> {
+  return {
+    type: 'Feature',
+    properties: {
+      id: seg.id,
+      cls: seg.cls,
+    },
+    geometry: {
+      type: 'LineString',
+      coordinates: seg.path.map(([lat, lng]) => [lng, lat]),
+    },
+  };
 }
 
 export const UkRailwayOverlay: React.FC<UkRailwayOverlayProps> = ({
@@ -101,8 +104,7 @@ export const UkRailwayOverlay: React.FC<UkRailwayOverlayProps> = ({
   onManifestLoaded,
   onLoadingChange,
 }) => {
-  const map = useMap();
-  const mapsLib = useMapsLibrary('maps');
+  const { map, styleVersion, activeBasemapMode } = useMapContext();
 
   const propsRef = useRef({
     visibility,
@@ -121,11 +123,14 @@ export const UkRailwayOverlay: React.FC<UkRailwayOverlayProps> = ({
     onLoadingChange,
   };
 
+  const styleVersionRef = useRef(styleVersion);
+  styleVersionRef.current = styleVersion;
+
   const manifestRef = useRef<UkRailManifest | null>(null);
   const overviewsRef = useRef<Partial<Record<UkRailLayerId, UkRailOverviewBundle>>>({});
   const inflightOverviewsRef = useRef<Set<UkRailLayerId>>(new Set());
-  const overlayRef = useRef<google.maps.OverlayView | null>(null);
-  const renderedSegmentsRef = useRef<UkRailSegmentRecord[]>([]);
+  const inflightTilesRef = useRef<Set<string>>(new Set());
+  const segmentLookupRef = useRef<Map<number, UkRailSegmentRecord>>(new Map());
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -135,27 +140,143 @@ export const UkRailwayOverlay: React.FC<UkRailwayOverlayProps> = ({
     };
   }, []);
 
-  const notifyLoading = () => {
+  const notifyLoading = useCallback(() => {
     if (!mountedRef.current) return;
     propsRef.current.onLoadingChange?.(Array.from(inflightOverviewsRef.current));
-  };
+  }, []);
 
-  // Always load lightweight manifest once so Coverage & subtitles reflect real UK counts
+  const syncDataToMap = useCallback(() => {
+    if (!map || styleVersionRef.current === 0 || !isMapStyleReady(map)) return;
+    const { visibility: vis, selectedSegment: selSeg } = propsRef.current;
+    const enabledLayers = LAYER_DRAW_ORDER.filter((cls) => vis[cls]);
+
+    if (enabledLayers.length === 0) {
+      segmentLookupRef.current.clear();
+      if (map.getSource(SRC_ID)) {
+        upsertGeoJsonSource(map, SRC_ID, { type: 'FeatureCollection', features: [] });
+      }
+      if (map.getSource(SEL_SRC_ID)) {
+        upsertGeoJsonSource(map, SEL_SRC_ID, { type: 'FeatureCollection', features: [] });
+      }
+      return;
+    }
+
+    const bounds = map.getBounds();
+    const zoom = map.getZoom();
+    const north = Math.min(84, bounds.getNorth() + (bounds.getNorth() - bounds.getSouth()) * 0.25);
+    const south = Math.max(-84, bounds.getSouth() - (bounds.getNorth() - bounds.getSouth()) * 0.25);
+    const east = Math.min(179, bounds.getEast() + (bounds.getEast() - bounds.getWest()) * 0.25);
+    const west = Math.max(-179, bounds.getWest() - (bounds.getEast() - bounds.getWest()) * 0.25);
+
+    const inViewport = (seg: UkRailSegmentRecord): boolean => {
+      const b = seg.bounds;
+      return !(b.maxLat < south || b.minLat > north || b.maxLng < west || b.minLng > east);
+    };
+
+    const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+    const lookup = new Map<number, UkRailSegmentRecord>();
+    const manifest = manifestRef.current;
+    const useDetailedTiles = zoom >= TILE_ZOOM_THRESHOLD && manifest !== null;
+    let allViewportTilesCached = true;
+
+    if (useDetailedTiles && manifest) {
+      const intersectingTiles = manifest.tiles.filter((t) => {
+        const b = t.bounds;
+        if (b.maxLat < south || b.minLat > north || b.maxLng < west || b.minLng > east) {
+          return false;
+        }
+        return enabledLayers.some((cls) => (t.countsByClass[cls] ?? 0) > 0);
+      });
+
+      for (const tileMeta of intersectingTiles) {
+        const cached = getCachedUkRailTile(tileMeta.key);
+        if (cached) {
+          for (const seg of cached.segments) {
+            if (!vis[seg.cls] || lookup.has(seg.id)) continue;
+            if (!inViewport(seg) || seg.path.length < 2) continue;
+            lookup.set(seg.id, seg);
+            features.push(segToFeature(seg));
+          }
+        } else {
+          allViewportTilesCached = false;
+          if (!inflightTilesRef.current.has(tileMeta.key)) {
+            inflightTilesRef.current.add(tileMeta.key);
+            fetchUkRailTile(tileMeta)
+              .then(() => {
+                inflightTilesRef.current.delete(tileMeta.key);
+                if (mountedRef.current) syncDataToMap();
+              })
+              .catch(() => {
+                inflightTilesRef.current.delete(tileMeta.key);
+              });
+          }
+        }
+      }
+    }
+
+    if (!useDetailedTiles || !allViewportTilesCached) {
+      for (const cls of enabledLayers) {
+        const ov = overviewsRef.current[cls] ?? getCachedUkRailOverview(cls);
+        if (!ov) continue;
+        if (!overviewsRef.current[cls]) {
+          overviewsRef.current[cls] = ov;
+        }
+        for (const seg of ov.segments) {
+          if (lookup.has(seg.id) || seg.path.length < 2) continue;
+          // At national zoom (< TILE_ZOOM_THRESHOLD), load all UK overview segments once so GPU panning is instant!
+          if (useDetailedTiles && !inViewport(seg)) continue;
+          lookup.set(seg.id, seg);
+          features.push(segToFeature(seg));
+        }
+      }
+    }
+
+    // Always include Eurostar continental high-speed corridor segments (Channel Tunnel, LGV Nord,
+    // HSL 1, HSL 4 & HSL-Zuid) when Main Railway Lines is enabled, including at high zoom where
+    // UK-only detailed tiles do not cover continental Europe.
+    if (vis.main) {
+      for (const seg of EUROSTAR_CONTINENTAL_RAIL_SEGMENTS) {
+        if (lookup.has(seg.id) || seg.path.length < 2) continue;
+        if (useDetailedTiles && !inViewport(seg)) continue;
+        lookup.set(seg.id, seg);
+        features.push(segToFeature(seg));
+      }
+    }
+
+    segmentLookupRef.current = lookup;
+    upsertGeoJsonSource(map, SRC_ID, { type: 'FeatureCollection', features });
+
+    // Selected segment highlight
+    const selFeatures: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+    if (selSeg && vis[selSeg.cls] && selSeg.path.length >= 2) {
+      const activeSel = lookup.get(selSeg.id) ?? selSeg;
+      selFeatures.push({
+        type: 'Feature',
+        properties: { colour: UK_RAIL_LAYER_MAP[activeSel.cls].colour },
+        geometry: {
+          type: 'LineString',
+          coordinates: activeSel.path.map(([lat, lng]) => [lng, lat]),
+        },
+      });
+    }
+    upsertGeoJsonSource(map, SEL_SRC_ID, { type: 'FeatureCollection', features: selFeatures });
+  }, [map]);
+
+  // Load lightweight manifest once
   useEffect(() => {
     fetchUkRailManifest()
       .then((m) => {
         if (!mountedRef.current) return;
         manifestRef.current = m;
         propsRef.current.onManifestLoaded?.(m);
-        overlayRef.current?.draw();
+        syncDataToMap();
       })
       .catch((err) => {
         console.warn('UK rail manifest fetch failed:', err);
       });
-  }, []);
+  }, [syncDataToMap]);
 
-  // Fetch overview bundle ONLY for layers enabled by the user.
-  // Never cancel in-flight fetches on subsequent toggle clicks so rapid toggling never discards results.
+  // Lazy-fetch overview bundles for enabled rail classes
   const visMain = visibility.main;
   const visBranch = visibility.branch;
   const visFreight = visibility.freight;
@@ -180,7 +301,7 @@ export const UkRailwayOverlay: React.FC<UkRailwayOverlayProps> = ({
       const cached = getCachedUkRailOverview(cls);
       if (cached) {
         overviewsRef.current[cls] = cached;
-        overlayRef.current?.draw();
+        syncDataToMap();
         continue;
       }
 
@@ -194,7 +315,7 @@ export const UkRailwayOverlay: React.FC<UkRailwayOverlayProps> = ({
           if (!mountedRef.current) return;
           overviewsRef.current[cls] = bundle;
           notifyLoading();
-          overlayRef.current?.draw();
+          syncDataToMap();
         })
         .catch((err) => {
           inflightOverviewsRef.current.delete(cls);
@@ -202,426 +323,144 @@ export const UkRailwayOverlay: React.FC<UkRailwayOverlayProps> = ({
           notifyLoading();
         });
     }
-  }, [visMain, visBranch, visFreight, visSidings, visHeritage, visOther]);
+  }, [visMain, visBranch, visFreight, visSidings, visHeritage, visOther, notifyLoading, syncDataToMap]);
 
-  // Mount Canvas 2D OverlayView once map & maps library are ready
+  // Attach native GPU MapLibre sources & layers whenever map or styleVersion changes
   useEffect(() => {
-    if (!map || !mapsLib) return;
+    if (!map || styleVersion === 0 || !isMapStyleReady(map)) return;
 
-    let canvas: HTMLCanvasElement | null = null;
-    let rafId: number | null = null;
-    const inflightTiles = new Set<string>();
+    const isDark = isDarkBasemapMode(activeBasemapMode ?? propsRef.current.basemapMode);
 
-    const triggerDraw = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        overlay.draw();
-      });
-    };
+    upsertGeoJsonSource(map, SRC_ID, { type: 'FeatureCollection', features: [] });
+    upsertGeoJsonSource(map, SEL_SRC_ID, { type: 'FeatureCollection', features: [] });
 
-    const OverlayBase = mapsLib.OverlayView ?? google.maps.OverlayView;
+    for (const cls of LAYER_DRAW_ORDER) {
+      const colour = UK_RAIL_LAYER_MAP[cls].colour;
+      const isHeritage = cls === 'heritage';
+      const widthExpr = buildWidthExpression(cls);
 
-    class UkRailCanvasOverlay extends OverlayBase {
-      onAdd() {
-        const el = document.createElement('canvas');
-        el.style.position = 'absolute';
-        el.style.top = '0';
-        el.style.left = '0';
-        el.style.pointerEvents = 'none';
-        el.style.zIndex = '10';
-        el.setAttribute('aria-hidden', 'true');
-        canvas = el;
-        const panes = this.getPanes();
-        panes?.overlayLayer.appendChild(el);
-        triggerDraw();
-      }
-
-      draw() {
-        if (!canvas) return;
-
-        const {
-          visibility: vis,
-          basemapMode: baseMode,
-          selectedSegment: selSeg,
-        } = propsRef.current;
-
-        const enabledLayers = LAYER_DRAW_ORDER.filter((cls) => vis[cls]);
-        if (enabledLayers.length === 0) {
-          renderedSegmentsRef.current = [];
-          const ctx = canvas.getContext('2d');
-          if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-          canvas.style.display = 'none';
-          return;
-        }
-
-        const projection = this.getProjection();
-        const mapBounds = map.getBounds();
-        const zoom = map.getZoom();
-        if (!projection || !mapBounds || typeof zoom !== 'number') return;
-
-        const ne = mapBounds.getNorthEast();
-        const sw = mapBounds.getSouthWest();
-        const rawLatSpan = Math.max(0.01, ne.lat() - sw.lat());
-        const rawLngSpan = ne.lng() > sw.lng() ? ne.lng() - sw.lng() : 358;
-        const padLat = rawLatSpan * 0.2;
-        const padLng = rawLngSpan * 0.2;
-
-        const north = Math.min(84, ne.lat() + padLat);
-        const south = Math.max(-84, sw.lat() - padLat);
-        let east = ne.lng() > sw.lng() ? Math.min(179, ne.lng() + padLng) : 179;
-        let west = ne.lng() > sw.lng() ? Math.max(-179, sw.lng() - padLng) : -179;
-        if (east <= west) {
-          west = -179;
-          east = 179;
-        }
-
-        const topLeftPx = projection.fromLatLngToDivPixel(
-          new google.maps.LatLng(north, west)
+      if (isDark) {
+        addLayerInSlot(
+          map,
+          {
+            id: `bj-uk-rail-${cls}-casing`,
+            type: 'line',
+            source: SRC_ID,
+            filter: ['==', ['get', 'cls'], cls],
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': 'rgba(15, 23, 42, 0.78)',
+              'line-width': buildWidthExpression(cls, 1.8),
+              'line-opacity': cls === 'sidings' ? 0.55 : 0.88,
+              ...(isHeritage ? { 'line-dasharray': [4, 2.5] } : {}),
+            },
+          },
+          'slot-rail'
         );
-        const bottomRightPx = projection.fromLatLngToDivPixel(
-          new google.maps.LatLng(south, east)
-        );
-        if (!topLeftPx || !bottomRightPx) return;
-
-        const cssWidth = Math.ceil(bottomRightPx.x - topLeftPx.x);
-        const cssHeight = Math.ceil(bottomRightPx.y - topLeftPx.y);
-        if (cssWidth <= 2 || cssHeight <= 2) {
-          canvas.style.display = 'none';
-          return;
-        }
-
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const maxSide = Math.max(cssWidth, cssHeight);
-        const renderScale =
-          maxSide * dpr > MAX_CANVAS_PIXEL_SIDE
-            ? MAX_CANVAS_PIXEL_SIDE / maxSide
-            : dpr;
-
-        const pixelW = Math.max(1, Math.round(cssWidth * renderScale));
-        const pixelH = Math.max(1, Math.round(cssHeight * renderScale));
-
-        canvas.style.display = 'block';
-        canvas.style.left = `${topLeftPx.x}px`;
-        canvas.style.top = `${topLeftPx.y}px`;
-        canvas.style.width = `${cssWidth}px`;
-        canvas.style.height = `${cssHeight}px`;
-
-        if (canvas.width !== pixelW || canvas.height !== pixelH) {
-          canvas.width = pixelW;
-          canvas.height = pixelH;
-        }
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
-        ctx.clearRect(0, 0, cssWidth, cssHeight);
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-
-        // Fast linear Web Mercator projection coefficients relative to topLeftPx
-        const lngSpan = east - west || 1e-9;
-        const scaleX = (bottomRightPx.x - topLeftPx.x) / lngSpan;
-        const mercNorth = inlineMercY(north);
-        const mercSouth = inlineMercY(south);
-        const mercSpan = mercNorth - mercSouth || 1e-9;
-        const scaleY = (bottomRightPx.y - topLeftPx.y) / mercSpan;
-
-        const inViewport = (seg: UkRailSegmentRecord): boolean => {
-          const b = seg.bounds;
-          return !(
-            b.maxLat < south ||
-            b.minLat > north ||
-            b.maxLng < west ||
-            b.minLng > east
-          );
-        };
-
-        // Gather segments by class without duplicate OSM IDs
-        const byClass: Record<UkRailLayerId, UkRailSegmentRecord[]> = {
-          main: [],
-          branch: [],
-          freight: [],
-          sidings: [],
-          heritage: [],
-          other: [],
-        };
-        const seenIds = new Set<number>();
-
-        const manifest = manifestRef.current;
-        const useDetailedTiles = zoom >= TILE_ZOOM_THRESHOLD && manifest !== null;
-        let allViewportTilesCached = true;
-
-        if (useDetailedTiles && manifest) {
-          const intersectingTiles = manifest.tiles.filter((t) => {
-            const b = t.bounds;
-            if (b.maxLat < south || b.minLat > north || b.maxLng < west || b.minLng > east) {
-              return false;
-            }
-            return enabledLayers.some((cls) => (t.countsByClass[cls] ?? 0) > 0);
-          });
-
-          for (const tileMeta of intersectingTiles) {
-            const cached = getCachedUkRailTile(tileMeta.key);
-            if (cached) {
-              for (const seg of cached.segments) {
-                if (!vis[seg.cls]) continue;
-                if (seenIds.has(seg.id)) continue;
-                if (!inViewport(seg)) continue;
-                seenIds.add(seg.id);
-                byClass[seg.cls].push(seg);
-              }
-            } else {
-              allViewportTilesCached = false;
-              if (!inflightTiles.has(tileMeta.key)) {
-                inflightTiles.add(tileMeta.key);
-                fetchUkRailTile(tileMeta)
-                  .then(() => {
-                    inflightTiles.delete(tileMeta.key);
-                    if (mountedRef.current) triggerDraw();
-                  })
-                  .catch(() => {
-                    inflightTiles.delete(tileMeta.key);
-                  });
-              }
-            }
-          }
-        }
-
-        // Fill from cached overviews when zoom < threshold OR while full-res tiles load
-        if (!useDetailedTiles || !allViewportTilesCached) {
-          for (const cls of enabledLayers) {
-            const ov = overviewsRef.current[cls] ?? getCachedUkRailOverview(cls);
-            if (!ov) continue;
-            if (!overviewsRef.current[cls]) {
-              overviewsRef.current[cls] = ov;
-            }
-            for (const seg of ov.segments) {
-              if (seenIds.has(seg.id)) continue;
-              if (!inViewport(seg)) continue;
-              seenIds.add(seg.id);
-              byClass[cls].push(seg);
-            }
-          }
-        }
-
-        const drawnFlat: UkRailSegmentRecord[] = [];
-        const isSatellite = baseMode === 'satellite';
-
-        const strokeSegmentsBatched = (
-          segs: UkRailSegmentRecord[],
-          recordDrawn: boolean
-        ) => {
-          let batchCount = 0;
-          ctx.beginPath();
-          for (const seg of segs) {
-            if (recordDrawn) drawnFlat.push(seg);
-            const path = seg.path;
-            if (path.length < 2) continue;
-            for (let i = 0; i < path.length; i++) {
-              const lx = (path[i][1] - west) * scaleX;
-              const ly = (mercNorth - inlineMercY(path[i][0])) * scaleY;
-              if (i === 0) ctx.moveTo(lx, ly);
-              else ctx.lineTo(lx, ly);
-            }
-            batchCount += 1;
-            if (batchCount >= STROKE_BATCH_SIZE) {
-              ctx.stroke();
-              ctx.beginPath();
-              batchCount = 0;
-            }
-          }
-          if (batchCount > 0) {
-            ctx.stroke();
-          }
-        };
-
-        for (const cls of enabledLayers) {
-          const segs = byClass[cls];
-          if (segs.length === 0) continue;
-
-          const colour = UK_RAIL_LAYER_MAP[cls].colour;
-          const width = getStrokeWidth(cls, zoom);
-          const isHeritage = cls === 'heritage';
-
-          // Subtle dark backing only on satellite imagery so dark lines remain legible without white outline clutter
-          if (isSatellite) {
-            ctx.save();
-            ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
-            ctx.lineWidth = width + 1.6;
-            ctx.globalAlpha = cls === 'sidings' ? 0.5 : 0.85;
-            if (isHeritage) {
-              ctx.setLineDash([7, 4.5]);
-            } else {
-              ctx.setLineDash([]);
-            }
-            strokeSegmentsBatched(segs, false);
-            ctx.restore();
-          }
-
-          ctx.save();
-          ctx.strokeStyle = colour;
-          ctx.lineWidth = width;
-          if (isHeritage) {
-            ctx.setLineDash([7, 4.5]);
-          } else {
-            ctx.setLineDash([]);
-          }
-          ctx.globalAlpha =
-            cls === 'sidings'
-              ? zoom >= 11
-                ? 0.85
-                : 0.72
-              : cls === 'other'
-                ? 0.90
-                : 0.96;
-          strokeSegmentsBatched(segs, true);
-          ctx.restore();
-        }
-
-        // Highlight selected segment cleanly on top without shifting map centre/zoom
-        if (selSeg && vis[selSeg.cls]) {
-          const activeSel = drawnFlat.find((s) => s.id === selSeg.id) ?? selSeg;
-          if (inViewport(activeSel) && activeSel.path.length >= 2) {
-            const clsColour = UK_RAIL_LAYER_MAP[activeSel.cls].colour;
-            const selW = Math.max(4.8, getStrokeWidth(activeSel.cls, zoom) + 2.2);
-
-            const traceSelected = () => {
-              ctx.beginPath();
-              for (let i = 0; i < activeSel.path.length; i++) {
-                const lx = (activeSel.path[i][1] - west) * scaleX;
-                const ly = (mercNorth - inlineMercY(activeSel.path[i][0])) * scaleY;
-                if (i === 0) ctx.moveTo(lx, ly);
-                else ctx.lineTo(lx, ly);
-              }
-            };
-
-            ctx.save();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = selW + 3.4;
-            ctx.globalAlpha = 0.98;
-            traceSelected();
-            ctx.stroke();
-
-            ctx.strokeStyle = clsColour;
-            ctx.lineWidth = selW;
-            ctx.globalAlpha = 1;
-            traceSelected();
-            ctx.stroke();
-
-            ctx.strokeStyle = '#fde047';
-            ctx.lineWidth = 1.6;
-            ctx.setLineDash([6, 4]);
-            traceSelected();
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
-
-        renderedSegmentsRef.current = drawnFlat;
       }
 
-      onRemove() {
-        if (canvas && canvas.parentNode) {
-          canvas.parentNode.removeChild(canvas);
-        }
-        canvas = null;
-      }
+      addLayerInSlot(
+        map,
+        {
+          id: `bj-uk-rail-${cls}`,
+          type: 'line',
+          source: SRC_ID,
+          filter: ['==', ['get', 'cls'], cls],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': colour,
+            'line-width': widthExpr,
+            'line-opacity': cls === 'sidings' ? 0.8 : cls === 'other' ? 0.9 : 0.96,
+            ...(isHeritage ? { 'line-dasharray': [4, 2.5] } : {}),
+          },
+        },
+        'slot-rail'
+      );
     }
 
-    const overlay = new UkRailCanvasOverlay();
-    overlay.setMap(map);
-    overlayRef.current = overlay;
-    (window as unknown as Record<string, unknown>).__SELECT_UK_RAIL_SEGMENT__ = (
-      seg: UkRailSegmentRecord | null
-    ) => {
-      propsRef.current.onSelectSegment(seg);
+    // Selected rail segment highlight layers
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-uk-rail-sel-halo',
+        type: 'line',
+        source: SEL_SRC_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': 8.5, 'line-opacity': 0.98 },
+      },
+      'slot-selected-routes'
+    );
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-uk-rail-sel-core',
+        type: 'line',
+        source: SEL_SRC_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': ['get', 'colour'], 'line-width': 5.2, 'line-opacity': 1 },
+      },
+      'slot-selected-routes'
+    );
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-uk-rail-sel-dash',
+        type: 'line',
+        source: SEL_SRC_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#fde047',
+          'line-width': 1.8,
+          'line-dasharray': [3, 2],
+        },
+      },
+      'slot-selected-routes'
+    );
+
+    syncDataToMap();
+
+    const handleMoveEnd = () => {
+      if (map.getZoom() >= TILE_ZOOM_THRESHOLD - 0.5) {
+        syncDataToMap();
+      }
     };
 
-    const idleListener = map.addListener('idle', triggerDraw);
-    const zoomListener = map.addListener('zoom_changed', triggerDraw);
-    const boundsListener = map.addListener('bounds_changed', triggerDraw);
-    const tilesListener = map.addListener('tilesloaded', triggerDraw);
-    const dragListener = map.addListener('drag', triggerDraw);
-
-    const clickListener = map.addListener('click', (e: google.maps.MapMouseEvent) => {
+    const handleClick = (e: MapMouseEvent) => {
       const { visibility: vis, onSelectSegment: onSel } = propsRef.current;
-      const anyVisible = LAYER_DRAW_ORDER.some((c) => vis[c]);
-      if (!anyVisible || !e.latLng) return;
-      const projection = overlay.getProjection();
-      if (!projection) return;
+      const activeLayerIds = CLICK_LAYER_IDS.filter(
+        (id, idx) => vis[LAYER_DRAW_ORDER[idx]] && Boolean(map.getLayer(id))
+      );
+      if (activeLayerIds.length === 0) return;
 
-      const clickPx = projection.fromLatLngToDivPixel(e.latLng);
-      if (!clickPx) return;
+      const bbox: [[number, number], [number, number]] = [
+        [e.point.x - 8, e.point.y - 8],
+        [e.point.x + 8, e.point.y + 8],
+      ];
+      const hits = map.queryRenderedFeatures(bbox, { layers: activeLayerIds });
+      if (hits.length === 0) return;
 
-      const clickLat = e.latLng.lat();
-      const clickLng = e.latLng.lng();
-      const zoom = map.getZoom() ?? 6;
-      const degPad = Math.max(0.002, 0.08 / Math.pow(2, Math.max(0, zoom - 8)));
-      const hitRadiusSq = 100; // 10 px
-
-      let bestSeg: UkRailSegmentRecord | null = null;
-      let bestScore = hitRadiusSq;
-
-      const segs = renderedSegmentsRef.current;
-      for (let idx = segs.length - 1; idx >= 0; idx--) {
-        const seg = segs[idx];
-        if (!vis[seg.cls]) continue;
-        const b = seg.bounds;
-        if (
-          clickLat < b.minLat - degPad ||
-          clickLat > b.maxLat + degPad ||
-          clickLng < b.minLng - degPad ||
-          clickLng > b.maxLng + degPad
-        ) {
-          continue;
-        }
-
-        let minSegDistSq = hitRadiusSq;
-        const p = seg.path;
-        for (let i = 1; i < p.length; i++) {
-          const pA = projection.fromLatLngToDivPixel(
-            new google.maps.LatLng(p[i - 1][0], p[i - 1][1])
-          );
-          const pB = projection.fromLatLngToDivPixel(
-            new google.maps.LatLng(p[i][0], p[i][1])
-          );
-          if (!pA || !pB) continue;
-          const dSq = pointToSegmentDistSq(clickPx.x, clickPx.y, pA.x, pA.y, pB.x, pB.y);
-          if (dSq < minSegDistSq) minSegDistSq = dSq;
-        }
-
-        if (minSegDistSq < bestScore) {
-          bestScore = minSegDistSq;
-          bestSeg = seg;
-        }
+      const hitId = Number(hits[0].properties?.id);
+      const seg = segmentLookupRef.current.get(hitId);
+      if (seg) {
+        markMapClickConsumed(e.originalEvent);
+        onSel(seg);
       }
+    };
 
-      if (bestSeg) {
-        onSel(bestSeg);
-      }
-    });
+    map.on('moveend', handleMoveEnd);
+    map.on('click', handleClick);
 
     return () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      idleListener.remove();
-      zoomListener.remove();
-      boundsListener.remove();
-      tilesListener.remove();
-      dragListener.remove();
-      clickListener.remove();
-      overlay.setMap(null);
-      overlayRef.current = null;
+      map.off('moveend', handleMoveEnd);
+      map.off('click', handleClick);
+      safeRemoveLayersAndSources(map, ALL_LAYER_IDS, [SRC_ID, SEL_SRC_ID]);
     };
-  }, [map, mapsLib]);
+  }, [map, styleVersion, activeBasemapMode, syncDataToMap]);
 
+  // Sync data when visibility or selected segment changes
   useEffect(() => {
-    overlayRef.current?.draw();
-  }, [visibility, basemapMode, selectedSegment]);
+    syncDataToMap();
+  }, [visibility, selectedSegment, syncDataToMap]);
 
   return null;
 };

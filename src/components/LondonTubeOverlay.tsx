@@ -1,5 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { MapMouseEvent } from 'maplibre-gl';
+import {
+  addLayerInSlot,
+  isMapStyleReady,
+  markMapClickConsumed,
+  safeRemoveLayersAndSources,
+  upsertGeoJsonSource,
+  useMapCanvasOverlay,
+  useMapContext,
+} from '../lib/mapContext';
 import {
   evaluateTubeTrainAtTime,
   fetchLondonTubeEngine,
@@ -12,11 +21,29 @@ import {
   type TubeStationRecord,
 } from '../lib/londonTubeClient';
 
-const MAX_CANVAS_CSS_PX = 2800;
 const DWELL_RING_COLOR = '#f59e0b';
 
+const TUBE_LINES_SRC = 'bj-tube-lines-src';
+const TUBE_STATIONS_SRC = 'bj-tube-stations-src';
+const TUBE_LINE_LAYERS = ['bj-tube-lines-casing', 'bj-tube-lines-core'] as const;
+const TUBE_STATION_LAYERS = [
+  'bj-tube-stations-sel-halo',
+  'bj-tube-stations-outer',
+  'bj-tube-stations-inner',
+  'bj-tube-stations-labels',
+] as const;
+
+const TUBE_SEL_ROUTE_SRC = 'bj-tube-sel-route-src';
+const TUBE_SEL_STOPS_SRC = 'bj-tube-sel-stops-src';
+const TUBE_SEL_LAYERS = [
+  'bj-tube-sel-casing',
+  'bj-tube-sel-completed',
+  'bj-tube-sel-remaining',
+  'bj-tube-sel-stops',
+] as const;
+
 /* ============================================================================
- * 1. London Underground Network Overlay (Tube Lines & Tube Stations)
+ * 1. London Underground Network Overlay (GPU-native Tube Lines & Stations)
  * ============================================================================ */
 
 export interface LondonTubeNetworkOverlayProps {
@@ -29,13 +56,6 @@ export interface LondonTubeNetworkOverlayProps {
   onNetworkLoaded?: (network: TubeNetworkDataset) => void;
 }
 
-interface StationHitBox {
-  station: TubeStationRecord;
-  cx: number;
-  cy: number;
-  r: number;
-}
-
 export const LondonTubeNetworkOverlay: React.FC<LondonTubeNetworkOverlayProps> = ({
   routesVisible,
   stopsVisible,
@@ -44,28 +64,11 @@ export const LondonTubeNetworkOverlay: React.FC<LondonTubeNetworkOverlayProps> =
   onSelectStation,
   onNetworkLoaded,
 }) => {
-  const map = useMap();
-  const mapsLib = useMapsLibrary('maps');
-
+  const { map, styleVersion } = useMapContext();
   const [network, setNetwork] = useState<TubeNetworkDataset | null>(null);
-  const overlayRef = useRef<google.maps.OverlayView | null>(null);
-  const hitBoxesRef = useRef<StationHitBox[]>([]);
-  const hoveredStationIdRef = useRef<string | null>(null);
 
-  const propsRef = useRef({
-    routesVisible,
-    stopsVisible,
-    filterLineId,
-    selectedStationId,
-    onSelectStation,
-  });
-  propsRef.current = {
-    routesVisible,
-    stopsVisible,
-    filterLineId,
-    selectedStationId,
-    onSelectStation,
-  };
+  const onSelectStationRef = useRef(onSelectStation);
+  onSelectStationRef.current = onSelectStation;
 
   const anyVisible = routesVisible || stopsVisible;
 
@@ -87,362 +90,336 @@ export const LondonTubeNetworkOverlay: React.FC<LondonTubeNetworkOverlayProps> =
     };
   }, [anyVisible, network, onNetworkLoaded]);
 
-  useEffect(() => {
-    if (!map || !mapsLib || !network) return;
+  const stationById = useMemo(() => {
+    const m = new Map<string, TubeStationRecord>();
+    if (network) {
+      for (const st of network.stations) m.set(st.id, st);
+    }
+    return m;
+  }, [network]);
 
-    class TubeNetworkCanvasOverlay extends google.maps.OverlayView {
-      private canvas: HTMLCanvasElement | null = null;
-      private listeners: google.maps.MapsEventListener[] = [];
-      private lastTopLeft: { x: number; y: number } | null = null;
-      private rafId: number | null = null;
+  const stationByIdRef = useRef(stationById);
+  stationByIdRef.current = stationById;
 
-      onAdd() {
-        this.canvas = document.createElement('canvas');
-        this.canvas.style.position = 'absolute';
-        this.canvas.style.top = '0';
-        this.canvas.style.left = '0';
-        this.canvas.style.pointerEvents = 'none';
-        this.canvas.style.zIndex = '11';
-        this.canvas.setAttribute('aria-label', 'London Underground Network Canvas Overlay');
+  const linesGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
+    if (!network) return { type: 'FeatureCollection', features: [] };
 
-        const panes = this.getPanes();
-        panes?.overlayLayer.appendChild(this.canvas);
+    const orderedLines = [...network.lines].sort((a, b) => {
+      const aMatch = filterLineId && a.id === filterLineId ? 1 : 0;
+      const bMatch = filterLineId && b.id === filterLineId ? 1 : 0;
+      return aMatch - bMatch;
+    });
 
-        const triggerDraw = () => {
-          if (this.rafId !== null) return;
-          this.rafId = window.requestAnimationFrame(() => {
-            this.rafId = null;
-            this.draw();
-          });
-        };
+    const features: GeoJSON.Feature[] = [];
+    for (const line of orderedLines) {
+      const isDimmed = Boolean(filterLineId && line.id !== filterLineId);
+      const isHighlighted = Boolean(filterLineId && line.id === filterLineId);
+      const casingColor =
+        line.id === 'circle' || line.id === 'hammersmith-city' ? '#1e293b' : '#ffffff';
 
-        const clickListener = map.addListener('click', (e: google.maps.MapMouseEvent) => {
-          if (!propsRef.current.stopsVisible || !e.latLng || !this.lastTopLeft) return;
-          const projection = this.getProjection();
-          if (!projection) return;
-          const pt = projection.fromLatLngToDivPixel(e.latLng);
-          if (!pt) return;
-          const clickX = pt.x - this.lastTopLeft.x;
-          const clickY = pt.y - this.lastTopLeft.y;
+      const multiCoords = line.segments
+        .filter((seg) => seg.length >= 2)
+        .map((seg) => seg.map(([lat, lng]) => [lng, lat]));
+      if (multiCoords.length === 0) continue;
 
-          const boxes = hitBoxesRef.current;
-          let best: StationHitBox | null = null;
-          let bestDist = Infinity;
-          for (let i = boxes.length - 1; i >= 0; i--) {
-            const b = boxes[i];
-            const d = Math.hypot(clickX - b.cx, clickY - b.cy);
-            if (d <= b.r && d < bestDist) {
-              bestDist = d;
-              best = b;
-            }
-          }
-          if (best) {
-            propsRef.current.onSelectStation?.(best.station);
-          }
-        });
-
-        const moveListener = map.addListener('mousemove', (e: google.maps.MapMouseEvent) => {
-          if (!propsRef.current.stopsVisible || !e.latLng || !this.lastTopLeft) return;
-          const projection = this.getProjection();
-          if (!projection) return;
-          const pt = projection.fromLatLngToDivPixel(e.latLng);
-          if (!pt) return;
-          const mx = pt.x - this.lastTopLeft.x;
-          const my = pt.y - this.lastTopLeft.y;
-          let foundId: string | null = null;
-          for (let i = hitBoxesRef.current.length - 1; i >= 0; i--) {
-            const b = hitBoxesRef.current[i];
-            if (Math.hypot(mx - b.cx, my - b.cy) <= b.r) {
-              foundId = b.station.id;
-              break;
-            }
-          }
-          if (hoveredStationIdRef.current !== foundId) {
-            hoveredStationIdRef.current = foundId;
-            triggerDraw();
-          }
-        });
-
-        const boundsListener = map.addListener('bounds_changed', triggerDraw);
-        const dragListener = map.addListener('drag', triggerDraw);
-        this.listeners.push(clickListener, moveListener, boundsListener, dragListener);
-      }
-
-      draw() {
-        if (!this.canvas) return;
-        const {
-          routesVisible: showRoutes,
-          stopsVisible: showStops,
-          filterLineId: activeLine,
-          selectedStationId: selStId,
-        } = propsRef.current;
-
-        if (!showRoutes && !showStops) {
-          this.canvas.style.display = 'none';
-          hitBoxesRef.current = [];
-          return;
-        }
-
-        const projection = this.getProjection();
-        const bounds = map.getBounds();
-        if (!projection || !bounds) return;
-
-        const ne = bounds.getNorthEast();
-        const sw = bounds.getSouthWest();
-        // Quick geographic cull if viewport is completely outside Greater London Tube footprint
-        if (ne.lat() < 51.25 || sw.lat() > 51.85 || ne.lng() < -0.8 || sw.lng() > 0.45) {
-          this.canvas.style.display = 'none';
-          hitBoxesRef.current = [];
-          return;
-        }
-
-        const topLeft = projection.fromLatLngToDivPixel(new google.maps.LatLng(ne.lat(), sw.lng()));
-        const bottomRight = projection.fromLatLngToDivPixel(
-          new google.maps.LatLng(sw.lat(), ne.lng())
-        );
-        if (!topLeft || !bottomRight) return;
-
-        const width = Math.max(1, Math.round(bottomRight.x - topLeft.x));
-        const height = Math.max(1, Math.round(bottomRight.y - topLeft.y));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const maxSide = Math.max(width, height);
-        const renderScale =
-          maxSide * dpr > MAX_CANVAS_CSS_PX * 1.5
-            ? (MAX_CANVAS_CSS_PX * 1.5) / maxSide
-            : dpr;
-
-        this.lastTopLeft = { x: topLeft.x, y: topLeft.y };
-        this.canvas.style.display = 'block';
-        this.canvas.style.left = `${Math.round(topLeft.x)}px`;
-        this.canvas.style.top = `${Math.round(topLeft.y)}px`;
-        this.canvas.style.width = `${width}px`;
-        this.canvas.style.height = `${height}px`;
-
-        const targetW = Math.max(1, Math.round(width * renderScale));
-        const targetH = Math.max(1, Math.round(height * renderScale));
-        if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-          this.canvas.width = targetW;
-          this.canvas.height = targetH;
-        }
-
-        const ctx = this.canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
-        ctx.clearRect(0, 0, width, height);
-
-        const zoom = map.getZoom() ?? 11;
-
-        // 1. Draw Tube Lines
-        if (showRoutes) {
-          const baseWidth = zoom < 10 ? 2.2 : zoom < 12 ? 3.2 : zoom < 14 ? 4.2 : 5.2;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-
-          // Draw non-selected lines first, then active/filtered line on top
-          const orderedLines = [...network.lines].sort((a, b) => {
-            const aMatch = activeLine && a.id === activeLine ? 1 : 0;
-            const bMatch = activeLine && b.id === activeLine ? 1 : 0;
-            return aMatch - bMatch;
-          });
-
-          for (const line of orderedLines) {
-            const isDimmed = Boolean(activeLine && line.id !== activeLine);
-            const isHighlighted = Boolean(activeLine && line.id === activeLine);
-            const lineWidth = isHighlighted ? baseWidth + 1.5 : baseWidth;
-
-            // Subtle white casing for contrast (especially Circle yellow, H&C pink, Northern black)
-            ctx.save();
-            ctx.globalAlpha = isDimmed ? 0.16 : 0.85;
-            ctx.strokeStyle = line.id === 'circle' || line.id === 'hammersmith-city' ? '#1e293b' : '#ffffff';
-            ctx.lineWidth = lineWidth + 2.2;
-            ctx.beginPath();
-            for (const seg of line.segments) {
-              for (let i = 0; i < seg.length; i++) {
-                const divPt = projection.fromLatLngToDivPixel(
-                  new google.maps.LatLng(seg[i][0], seg[i][1])
-                );
-                if (!divPt) continue;
-                const x = divPt.x - topLeft.x;
-                const y = divPt.y - topLeft.y;
-                if (i === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-              }
-            }
-            ctx.stroke();
-
-            // Official TfL line stroke
-            ctx.globalAlpha = isDimmed ? 0.2 : 0.96;
-            ctx.strokeStyle = line.color;
-            ctx.lineWidth = lineWidth;
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
-
-        // 2. Draw Tube Stations
-        const newHitBoxes: StationHitBox[] = [];
-        if (showStops) {
-          const hovId = hoveredStationIdRef.current;
-          const showLabels = zoom >= 12.2;
-          const placedLabels: Array<[number, number, number, number]> = [];
-
-          // Sort so interchanges and selected/hovered stations draw on top
-          const orderedStations = [...network.stations].sort((a, b) => {
-            const ra = a.id === selStId ? 4 : a.id === hovId ? 3 : a.isInterchange ? 2 : 1;
-            const rb = b.id === selStId ? 4 : b.id === hovId ? 3 : b.isInterchange ? 2 : 1;
-            return ra - rb;
-          });
-
-          for (const st of orderedStations) {
-            const matchesLine = !activeLine || st.lines.includes(activeLine);
-            const divPt = projection.fromLatLngToDivPixel(new google.maps.LatLng(st.lat, st.lng));
-            if (!divPt) continue;
-            const cx = divPt.x - topLeft.x;
-            const cy = divPt.y - topLeft.y;
-            if (cx < -30 || cx > width + 30 || cy < -30 || cy > height + 30) continue;
-
-            const isSelected = st.id === selStId;
-            const isHovered = st.id === hovId;
-            const primaryColor =
-              activeLine && st.lines.includes(activeLine)
-                ? LONDON_TUBE_LINE_META_MAP[activeLine]?.color ?? '#DC241F'
-                : st.lines.length === 1
-                  ? LONDON_TUBE_LINE_META_MAP[st.lines[0]]?.color ?? '#DC241F'
-                  : '#0F172A';
-
-            ctx.save();
-            ctx.globalAlpha = matchesLine || isSelected ? 1 : 0.22;
-
-            if (zoom >= 13 || isSelected || isHovered) {
-              // Official TfL Roundel pin at street/neighbourhood zoom!
-              const r = isSelected ? 7.8 : isHovered ? 7.0 : st.isInterchange ? 6.2 : 5.2;
-
-              if (isSelected) {
-                ctx.beginPath();
-                ctx.arc(cx, cy, r + 4.5, 0, Math.PI * 2);
-                ctx.fillStyle = 'rgba(6, 182, 212, 0.35)';
-                ctx.fill();
-              }
-
-              // Outer white halo
-              ctx.beginPath();
-              ctx.arc(cx, cy, r + 1.5, 0, Math.PI * 2);
-              ctx.fillStyle = '#ffffff';
-              ctx.fill();
-
-              // Red Tube roundel ring
-              ctx.beginPath();
-              ctx.arc(cx, cy, r, 0, Math.PI * 2);
-              ctx.fillStyle = '#DC241F';
-              ctx.fill();
-
-              // White inner centre
-              ctx.beginPath();
-              ctx.arc(cx, cy, r * 0.56, 0, Math.PI * 2);
-              ctx.fillStyle = '#ffffff';
-              ctx.fill();
-
-              // Iconic blue horizontal bar
-              const barW = r * 2.45;
-              const barH = Math.max(2.2, r * 0.44);
-              ctx.fillStyle = '#0019A8';
-              ctx.fillRect(cx - barW / 2, cy - barH / 2, barW, barH);
-            } else {
-              // Classic crisp Tube map interchange bullseye / line dot at city zoom
-              const r = st.isInterchange
-                ? zoom < 10.5
-                  ? 3.4
-                  : 4.5
-                : zoom < 10.5
-                  ? 2.4
-                  : 3.3;
-
-              ctx.beginPath();
-              ctx.arc(cx, cy, r + 1, 0, Math.PI * 2);
-              ctx.fillStyle = '#ffffff';
-              ctx.fill();
-
-              ctx.beginPath();
-              ctx.arc(cx, cy, r, 0, Math.PI * 2);
-              ctx.fillStyle = st.isInterchange ? '#ffffff' : primaryColor;
-              ctx.fill();
-              ctx.strokeStyle = st.isInterchange ? '#0F172A' : '#ffffff';
-              ctx.lineWidth = st.isInterchange ? 1.8 : 1.0;
-              ctx.stroke();
-            }
-
-            // Station label with collision avoidance
-            if ((showLabels && matchesLine) || isSelected || isHovered) {
-              const fontSize = isSelected || isHovered ? 11.5 : st.isInterchange ? 10.5 : 9.8;
-              ctx.font = `${st.isInterchange || isSelected ? 700 : 600} ${fontSize}px Inter, system-ui, sans-serif`;
-              const textW = ctx.measureText(st.name).width;
-              const lx = cx + 9;
-              const ly = cy + 3.5;
-              const box: [number, number, number, number] = [lx - 2, ly - fontSize, lx + textW + 2, ly + 3];
-
-              let collides = false;
-              if (!isSelected && !isHovered) {
-                for (let k = 0; k < placedLabels.length; k++) {
-                  const p = placedLabels[k];
-                  if (box[0] < p[2] && box[2] > p[0] && box[1] < p[3] && box[3] > p[1]) {
-                    collides = true;
-                    break;
-                  }
-                }
-              }
-
-              if (!collides) {
-                placedLabels.push(box);
-                ctx.lineWidth = 3;
-                ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-                ctx.strokeText(st.name, lx, ly);
-                ctx.fillStyle = isSelected ? '#0e7490' : '#0f172a';
-                ctx.fillText(st.name, lx, ly);
-              }
-            }
-
-            ctx.restore();
-
-            newHitBoxes.push({
-              station: st,
-              cx,
-              cy,
-              r: Math.max(10, zoom >= 13 ? 13 : 10),
-            });
-          }
-        }
-        hitBoxesRef.current = newHitBoxes;
-      }
-
-      onRemove() {
-        if (this.rafId !== null) {
-          window.cancelAnimationFrame(this.rafId);
-          this.rafId = null;
-        }
-        for (const l of this.listeners) {
-          google.maps.event.removeListener(l);
-        }
-        this.listeners = [];
-        if (this.canvas && this.canvas.parentNode) {
-          this.canvas.parentNode.removeChild(this.canvas);
-        }
-        this.canvas = null;
-      }
+      features.push({
+        type: 'Feature',
+        properties: {
+          id: line.id,
+          color: line.color,
+          casingColor,
+          isDimmed: isDimmed ? 1 : 0,
+          isHighlighted: isHighlighted ? 1 : 0,
+        },
+        geometry: {
+          type: 'MultiLineString',
+          coordinates: multiCoords,
+        },
+      });
     }
 
-    const overlay = new TubeNetworkCanvasOverlay();
-    overlayRef.current = overlay;
-    overlay.setMap(map);
+    return { type: 'FeatureCollection', features };
+  }, [network, filterLineId]);
+
+  const stationsGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
+    if (!network) return { type: 'FeatureCollection', features: [] };
+
+    const features: GeoJSON.Feature[] = network.stations.map((st) => {
+      const matchesLine = !filterLineId || st.lines.includes(filterLineId);
+      const isSelected = st.id === selectedStationId;
+      const primaryColor =
+        filterLineId && st.lines.includes(filterLineId)
+          ? LONDON_TUBE_LINE_META_MAP[filterLineId]?.color ?? '#DC241F'
+          : st.lines.length === 1
+            ? LONDON_TUBE_LINE_META_MAP[st.lines[0]]?.color ?? '#DC241F'
+            : '#0F172A';
+
+      return {
+        type: 'Feature',
+        properties: {
+          id: st.id,
+          name: st.name,
+          primaryColor,
+          isInterchange: st.isInterchange ? 1 : 0,
+          isSelected: isSelected ? 1 : 0,
+          opacity: matchesLine || isSelected ? 1 : 0.22,
+          sortKey: isSelected ? 0 : st.isInterchange ? 1 : 2,
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [st.lng, st.lat],
+        },
+      };
+    });
+
+    return { type: 'FeatureCollection', features };
+  }, [network, filterLineId, selectedStationId]);
+
+  // Mount / update Tube lines GPU layers
+  useEffect(() => {
+    if (!map || styleVersion === 0 || !isMapStyleReady(map) || !routesVisible || !network) {
+      if (map) safeRemoveLayersAndSources(map, TUBE_LINE_LAYERS, [TUBE_LINES_SRC]);
+      return;
+    }
+
+    upsertGeoJsonSource(map, TUBE_LINES_SRC, linesGeoJson);
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-lines-casing',
+        type: 'line',
+        source: TUBE_LINES_SRC,
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': ['get', 'casingColor'],
+          'line-opacity': ['case', ['==', ['get', 'isDimmed'], 1], 0.16, 0.88],
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            8,
+            ['case', ['==', ['get', 'isHighlighted'], 1], 5.8, 4.4],
+            11,
+            ['case', ['==', ['get', 'isHighlighted'], 1], 7.0, 5.4],
+            14,
+            ['case', ['==', ['get', 'isHighlighted'], 1], 9.0, 7.4],
+          ],
+        },
+      },
+      'slot-transit-routes'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-lines-core',
+        type: 'line',
+        source: TUBE_LINES_SRC,
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-opacity': ['case', ['==', ['get', 'isDimmed'], 1], 0.2, 0.96],
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            8,
+            ['case', ['==', ['get', 'isHighlighted'], 1], 3.7, 2.3],
+            11,
+            ['case', ['==', ['get', 'isHighlighted'], 1], 4.8, 3.3],
+            14,
+            ['case', ['==', ['get', 'isHighlighted'], 1], 6.7, 5.2],
+          ],
+        },
+      },
+      'slot-transit-routes'
+    );
 
     return () => {
-      overlay.setMap(null);
-      overlayRef.current = null;
+      safeRemoveLayersAndSources(map, TUBE_LINE_LAYERS, [TUBE_LINES_SRC]);
     };
-  }, [map, mapsLib, network]);
+  }, [map, styleVersion, routesVisible, network, linesGeoJson]);
 
+  // Mount / update Tube stations GPU layers & interactions
   useEffect(() => {
-    overlayRef.current?.draw();
-  }, [routesVisible, stopsVisible, filterLineId, selectedStationId, network]);
+    if (!map || styleVersion === 0 || !isMapStyleReady(map) || !stopsVisible || !network) {
+      if (map) safeRemoveLayersAndSources(map, TUBE_STATION_LAYERS, [TUBE_STATIONS_SRC]);
+      return;
+    }
+
+    upsertGeoJsonSource(map, TUBE_STATIONS_SRC, stationsGeoJson);
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-stations-sel-halo',
+        type: 'circle',
+        source: TUBE_STATIONS_SRC,
+        filter: ['==', ['get', 'isSelected'], 1],
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 10.5, 13, 13.5],
+          'circle-color': 'rgba(6, 182, 212, 0.35)',
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#06b6d4',
+        },
+      },
+      'slot-stations'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-stations-outer',
+        type: 'circle',
+        source: TUBE_STATIONS_SRC,
+        paint: {
+          'circle-radius': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            8.5,
+            ['case', ['==', ['get', 'isSelected'], 1], 6.5, ['==', ['get', 'isInterchange'], 1], 3.8, 2.7],
+            11.5,
+            ['case', ['==', ['get', 'isSelected'], 1], 7.8, ['==', ['get', 'isInterchange'], 1], 5.6, 4.4],
+            14,
+            ['case', ['==', ['get', 'isSelected'], 1], 8.6, ['==', ['get', 'isInterchange'], 1], 6.8, 5.6],
+          ],
+          'circle-color': [
+            'case',
+            ['==', ['get', 'isSelected'], 1],
+            '#DC241F',
+            ['==', ['get', 'isInterchange'], 1],
+            '#ffffff',
+            ['get', 'primaryColor'],
+          ],
+          'circle-opacity': ['get', 'opacity'],
+          'circle-stroke-width': [
+            'case',
+            ['==', ['get', 'isSelected'], 1],
+            2.2,
+            ['==', ['get', 'isInterchange'], 1],
+            2.1,
+            1.4,
+          ],
+          'circle-stroke-color': [
+            'case',
+            ['==', ['get', 'isSelected'], 1],
+            '#ffffff',
+            ['==', ['get', 'isInterchange'], 1],
+            '#0F172A',
+            '#ffffff',
+          ],
+          'circle-stroke-opacity': ['get', 'opacity'],
+        },
+      },
+      'slot-stations'
+    );
+
+    // Classic TfL red/blue bullseye centre accent at street zoom
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-stations-inner',
+        type: 'circle',
+        source: TUBE_STATIONS_SRC,
+        minzoom: 11.8,
+        paint: {
+          'circle-radius': ['case', ['==', ['get', 'isSelected'], 1], 3.4, 2.2],
+          'circle-color': [
+            'case',
+            ['==', ['get', 'isSelected'], 1],
+            '#0019A8',
+            ['==', ['get', 'isInterchange'], 1],
+            '#DC241F',
+            '#ffffff',
+          ],
+          'circle-opacity': ['get', 'opacity'],
+        },
+      },
+      'slot-stations'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-stations-labels',
+        type: 'symbol',
+        source: TUBE_STATIONS_SRC,
+        minzoom: 11.2,
+        layout: {
+          'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': [
+            'case',
+            ['==', ['get', 'isSelected'], 1],
+            11.5,
+            ['==', ['get', 'isInterchange'], 1],
+            10.5,
+            9.8,
+          ],
+          'text-offset': [0.9, 0],
+          'text-anchor': 'left',
+          'text-max-width': 12,
+          'symbol-sort-key': ['get', 'sortKey'],
+          'text-optional': true,
+        },
+        paint: {
+          'text-color': ['case', ['==', ['get', 'isSelected'], 1], '#0e7490', '#0f172a'],
+          'text-halo-color': 'rgba(255, 255, 255, 0.94)',
+          'text-halo-width': 1.6,
+          'text-opacity': ['get', 'opacity'],
+        },
+      },
+      'slot-stations'
+    );
+
+    const handleClick = (e: MapMouseEvent) => {
+      if (!map.getLayer('bj-tube-stations-outer')) return;
+      const bbox: [[number, number], [number, number]] = [
+        [e.point.x - 10, e.point.y - 10],
+        [e.point.x + 10, e.point.y + 10],
+      ];
+      const features = map.queryRenderedFeatures(bbox, {
+        layers: ['bj-tube-stations-outer'],
+      });
+      if (!features || features.length === 0) return;
+      const stId = String(features[0].properties?.id ?? '');
+      const st = stationByIdRef.current.get(stId);
+      if (st) {
+        markMapClickConsumed(e.originalEvent);
+        onSelectStationRef.current?.(st);
+      }
+    };
+
+    const handleMove = (e: MapMouseEvent) => {
+      if (!map.getLayer('bj-tube-stations-outer')) return;
+      const bbox: [[number, number], [number, number]] = [
+        [e.point.x - 8, e.point.y - 8],
+        [e.point.x + 8, e.point.y + 8],
+      ];
+      const features = map.queryRenderedFeatures(bbox, {
+        layers: ['bj-tube-stations-outer'],
+      });
+      map.getCanvas().style.cursor = features.length > 0 ? 'pointer' : '';
+    };
+
+    map.on('click', handleClick);
+    map.on('mousemove', handleMove);
+
+    return () => {
+      map.off('click', handleClick);
+      map.off('mousemove', handleMove);
+      if (map.getCanvas()) map.getCanvas().style.cursor = '';
+      safeRemoveLayersAndSources(map, TUBE_STATION_LAYERS, [TUBE_STATIONS_SRC]);
+    };
+  }, [map, styleVersion, stopsVisible, network, stationsGeoJson]);
 
   return null;
 };
@@ -499,7 +476,6 @@ function drawTubeTrainSymbol(
   const len = showLabel ? Math.max(25, 29 * scale) : Math.max(12.5, 14.5 * scale);
   const noseLen = showLabel ? 6.5 * scale : 4.2 * scale;
 
-  // Selection cyan halo or hover aura
   if (isSelected || isHovered) {
     const pad = isSelected ? 4.5 : 2.5;
     const gw = w + pad * 2;
@@ -518,7 +494,6 @@ function drawTubeTrainSymbol(
     ctx.globalAlpha = 1;
   }
 
-  // Amber dwell ring when stopped at a Tube station platform
   if (isDwelling) {
     const dw = w + 4.8;
     const dl = len + 4.8;
@@ -535,7 +510,6 @@ function drawTubeTrainSymbol(
     ctx.stroke();
   }
 
-  // Streamlined Tube Stock body
   ctx.beginPath();
   ctx.moveTo(0, -len / 2);
   ctx.quadraticCurveTo(w / 2, -len / 2 + noseLen * 0.45, w / 2, -len / 2 + noseLen);
@@ -550,11 +524,14 @@ function drawTubeTrainSymbol(
   ctx.fillStyle = fillColor;
   ctx.fill();
 
-  ctx.strokeStyle = isSelected ? '#06b6d4' : fillColor === '#FFD300' || fillColor === '#F3A9BB' ? '#1e293b' : '#ffffff';
+  ctx.strokeStyle = isSelected
+    ? '#06b6d4'
+    : fillColor === '#FFD300' || fillColor === '#F3A9BB'
+      ? '#1e293b'
+      : '#ffffff';
   ctx.lineWidth = isSelected ? 2.4 : 1.3;
   ctx.stroke();
 
-  // Cab front visor
   ctx.beginPath();
   const vW = w * 0.58;
   const vY = -len / 2 + noseLen * 0.62;
@@ -565,7 +542,6 @@ function drawTubeTrainSymbol(
   ctx.fillStyle = fillColor === '#000000' ? '#e2e8f0' : '#0f172a';
   ctx.fill();
 
-  // Upright 3-letter line badge inside train
   if (showLabel) {
     ctx.rotate(-((bearingDeg * Math.PI) / 180));
     ctx.font = `800 ${Math.max(7.5, Math.round(8.8 * scale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -590,11 +566,10 @@ export const LondonTubeSimulationOverlay: React.FC<LondonTubeSimulationOverlayPr
   onCountsUpdate,
   onEngineLoaded,
 }) => {
-  const map = useMap();
-  const mapsLib = useMapsLibrary('maps');
+  const { map, styleVersion } = useMapContext();
+  const { canvasRef, syncCanvasSize } = useMapCanvasOverlay(16, visible);
 
   const [engine, setEngine] = useState<PreparedLondonTubeEngine | null>(null);
-  const overlayRef = useRef<google.maps.OverlayView | null>(null);
   const hitBoxesRef = useRef<TubeTrainHitBox[]>([]);
   const hoveredTripIdRef = useRef<string | null>(null);
   const lastCountsNotifyMsRef = useRef<number>(0);
@@ -603,12 +578,7 @@ export const LondonTubeSimulationOverlay: React.FC<LondonTubeSimulationOverlayPr
     vis: false,
     filter: '',
   });
-
-  // Selected Tube train route highlight polylines & calling point markers
-  const selCasingRef = useRef<google.maps.Polyline | null>(null);
-  const selCompletedRef = useRef<google.maps.Polyline | null>(null);
-  const selRemainingRef = useRef<google.maps.Polyline | null>(null);
-  const selMarkersRef = useRef<google.maps.Marker[]>([]);
+  const drawRef = useRef<(() => void) | null>(null);
 
   const propsRef = useRef({
     visible,
@@ -651,33 +621,24 @@ export const LondonTubeSimulationOverlay: React.FC<LondonTubeSimulationOverlayPr
     };
   }, [visible, engine, onEngineLoaded]);
 
-  // Highlight selected Tube train's full route & calling stations
+  // Highlight selected Tube train's full route & calling stations using native GPU MapLibre layers
   useEffect(() => {
-    const clearSelected = () => {
-      selCasingRef.current?.setMap(null);
-      selCasingRef.current = null;
-      selCompletedRef.current?.setMap(null);
-      selCompletedRef.current = null;
-      selRemainingRef.current?.setMap(null);
-      selRemainingRef.current = null;
-      for (const m of selMarkersRef.current) m.setMap(null);
-      selMarkersRef.current = [];
-    };
-
-    if (!map || !mapsLib || !visible || !selectedTripId || !engine) {
-      clearSelected();
+    if (!map || styleVersion === 0 || !isMapStyleReady(map) || !visible || !selectedTripId || !engine) {
+      if (map) {
+        safeRemoveLayersAndSources(map, TUBE_SEL_LAYERS, [TUBE_SEL_ROUTE_SRC, TUBE_SEL_STOPS_SRC]);
+      }
       return;
     }
 
     const trip = engine.trips.find((t) => t.id === selectedTripId);
     if (!trip) {
-      clearSelected();
+      safeRemoveLayersAndSources(map, TUBE_SEL_LAYERS, [TUBE_SEL_ROUTE_SRC, TUBE_SEL_STOPS_SRC]);
       return;
     }
     const variant = engine.variantById.get(trip.variantId);
     const line = engine.lineById.get(trip.lineId);
     if (!variant || !line || variant.path.length < 2) {
-      clearSelected();
+      safeRemoveLayersAndSources(map, TUBE_SEL_LAYERS, [TUBE_SEL_ROUTE_SRC, TUBE_SEL_STOPS_SRC]);
       return;
     }
 
@@ -690,7 +651,7 @@ export const LondonTubeSimulationOverlay: React.FC<LondonTubeSimulationOverlayPr
       true
     );
     if (!evaluated) {
-      clearSelected();
+      safeRemoveLayersAndSources(map, TUBE_SEL_LAYERS, [TUBE_SEL_ROUTE_SRC, TUBE_SEL_STOPS_SRC]);
       return;
     }
 
@@ -698,418 +659,389 @@ export const LondonTubeSimulationOverlay: React.FC<LondonTubeSimulationOverlayPr
       0,
       Math.min(variant.path.length - 1, Math.round(evaluated.progress01 * (variant.path.length - 1)))
     );
-    const trainPt = { lat: evaluated.lat, lng: evaluated.lng };
-    const fullCoords = variant.path.map(([lat, lng]) => ({ lat, lng }));
+    const trainPt: [number, number] = [evaluated.lng, evaluated.lat];
+    const fullCoords = variant.path.map(([lat, lng]) => [lng, lat]);
     const completedCoords = [
-      ...variant.path.slice(0, splitIdx + 1).map(([lat, lng]) => ({ lat, lng })),
+      ...variant.path.slice(0, splitIdx + 1).map(([lat, lng]) => [lng, lat]),
       trainPt,
     ];
     const remainingCoords = [
       trainPt,
-      ...variant.path.slice(splitIdx).map(([lat, lng]) => ({ lat, lng })),
+      ...variant.path.slice(splitIdx).map(([lat, lng]) => [lng, lat]),
     ];
 
-    if (!selCasingRef.current) {
-      selCasingRef.current = new google.maps.Polyline({
-        path: fullCoords,
-        geodesic: false,
-        strokeColor: '#ffffff',
-        strokeOpacity: 0.9,
-        strokeWeight: 7.5,
-        zIndex: 9980,
-        map,
-      });
-    } else {
-      selCasingRef.current.setPath(fullCoords);
-      selCasingRef.current.setMap(map);
-    }
-
-    if (!selCompletedRef.current) {
-      selCompletedRef.current = new google.maps.Polyline({
-        path: completedCoords,
-        geodesic: false,
-        strokeColor: '#64748b',
-        strokeOpacity: 0.55,
-        strokeWeight: 4,
-        zIndex: 9981,
-        map,
-      });
-    } else {
-      selCompletedRef.current.setPath(completedCoords);
-      selCompletedRef.current.setMap(map);
-    }
-
-    if (!selRemainingRef.current) {
-      selRemainingRef.current = new google.maps.Polyline({
-        path: remainingCoords,
-        geodesic: false,
-        strokeColor: line.color,
-        strokeOpacity: 1,
-        strokeWeight: 5.2,
-        zIndex: 9982,
-        map,
-      });
-    } else {
-      selRemainingRef.current.setOptions({ strokeColor: line.color });
-      selRemainingRef.current.setPath(remainingCoords);
-      selRemainingRef.current.setMap(map);
-    }
-
-    for (const m of selMarkersRef.current) m.setMap(null);
-    selMarkersRef.current = evaluated.callingPoints.map((cp, idx) => {
-      const isOrigin = idx === 0;
-      const isDest = idx === evaluated.callingPoints.length - 1;
-      const isNext = cp.stationName === evaluated.nextStationName;
-      return new google.maps.Marker({
-        position: { lat: cp.lat, lng: cp.lng },
-        map,
-        zIndex: isOrigin || isDest ? 9995 : isNext ? 9994 : 9990,
-        title: `${cp.stationName}`,
-        icon: {
-          path: google.maps.SymbolPath.CIRCLE,
-          scale: isOrigin || isDest ? 6.2 : isNext ? 5.2 : 3.6,
-          fillColor: isOrigin
-            ? line.color
-            : isDest
-              ? '#0f172a'
-              : isNext
-                ? '#f59e0b'
-                : cp.hasPassed
-                  ? '#94a3b8'
-                  : '#ffffff',
-          fillOpacity: 1,
-          strokeColor: isOrigin || isDest ? '#ffffff' : line.color,
-          strokeWeight: 2,
+    const routeFc: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { kind: 'casing' },
+          geometry: { type: 'LineString', coordinates: fullCoords },
         },
-      });
-    });
-  }, [map, mapsLib, visible, selectedTripId, simTimeSec, engine]);
+        {
+          type: 'Feature',
+          properties: { kind: 'completed' },
+          geometry: { type: 'LineString', coordinates: completedCoords },
+        },
+        {
+          type: 'Feature',
+          properties: { kind: 'remaining', color: line.color },
+          geometry: { type: 'LineString', coordinates: remainingCoords },
+        },
+      ],
+    };
+
+    const stopsFc: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: evaluated.callingPoints.map((cp, idx) => {
+        const isOrigin = idx === 0;
+        const isDest = idx === evaluated.callingPoints.length - 1;
+        const isNext = cp.stationName === evaluated.nextStationName;
+        return {
+          type: 'Feature',
+          properties: {
+            radius: isOrigin || isDest ? 6.2 : isNext ? 5.2 : 3.6,
+            fill: isOrigin
+              ? line.color
+              : isDest
+                ? '#0f172a'
+                : isNext
+                  ? '#f59e0b'
+                  : cp.hasPassed
+                    ? '#94a3b8'
+                    : '#ffffff',
+            stroke: isOrigin || isDest ? '#ffffff' : line.color,
+          },
+          geometry: { type: 'Point', coordinates: [cp.lng, cp.lat] },
+        };
+      }),
+    };
+
+    upsertGeoJsonSource(map, TUBE_SEL_ROUTE_SRC, routeFc);
+    upsertGeoJsonSource(map, TUBE_SEL_STOPS_SRC, stopsFc);
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-sel-casing',
+        type: 'line',
+        source: TUBE_SEL_ROUTE_SRC,
+        filter: ['==', ['get', 'kind'], 'casing'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-opacity': 0.9, 'line-width': 7.5 },
+      },
+      'slot-selected-routes'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-sel-completed',
+        type: 'line',
+        source: TUBE_SEL_ROUTE_SRC,
+        filter: ['==', ['get', 'kind'], 'completed'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#64748b', 'line-opacity': 0.55, 'line-width': 4 },
+      },
+      'slot-selected-routes'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-sel-remaining',
+        type: 'line',
+        source: TUBE_SEL_ROUTE_SRC,
+        filter: ['==', ['get', 'kind'], 'remaining'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': ['get', 'color'], 'line-opacity': 1, 'line-width': 5.2 },
+      },
+      'slot-selected-routes'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-tube-sel-stops',
+        type: 'circle',
+        source: TUBE_SEL_STOPS_SRC,
+        paint: {
+          'circle-radius': ['get', 'radius'],
+          'circle-color': ['get', 'fill'],
+          'circle-stroke-width': 2,
+          'circle-stroke-color': ['get', 'stroke'],
+        },
+      },
+      'slot-selected-routes'
+    );
+  }, [map, styleVersion, visible, selectedTripId, simTimeSec, engine]);
 
   useEffect(() => {
-    if (!map || !mapsLib) return;
+    return () => {
+      if (map) {
+        safeRemoveLayersAndSources(map, TUBE_SEL_LAYERS, [TUBE_SEL_ROUTE_SRC, TUBE_SEL_STOPS_SRC]);
+      }
+    };
+  }, [map]);
 
-    class TubeSimCanvasOverlay extends google.maps.OverlayView {
-      private canvas: HTMLCanvasElement | null = null;
-      private listeners: google.maps.MapsEventListener[] = [];
-      private lastTopLeft: { x: number; y: number } | null = null;
-      private rafId: number | null = null;
+  // 60fps Canvas 2D train simulation overlay bound directly to MapLibre projection
+  useEffect(() => {
+    if (!map) return;
 
-      onAdd() {
-        this.canvas = document.createElement('canvas');
-        this.canvas.style.position = 'absolute';
-        this.canvas.style.top = '0';
-        this.canvas.style.left = '0';
-        this.canvas.style.pointerEvents = 'none';
-        this.canvas.style.willChange = 'transform';
-        this.canvas.style.zIndex = '16';
-        this.canvas.setAttribute('aria-label', 'London Underground Train Simulation Overlay');
+    let rafId: number | null = null;
 
-        const panes = this.getPanes();
-        panes?.overlayLayer.appendChild(this.canvas);
+    const maybeNotifyCounts = (
+      totalActive: number,
+      byLine: Record<string, number>,
+      dailyTrips: number,
+      isVis: boolean,
+      filter: string
+    ) => {
+      const now = performance.now();
+      const prev = lastNotifiedRef.current;
+      const metaChanged = prev.vis !== isVis || prev.filter !== filter;
+      const countChanged = prev.total !== totalActive;
+      if (!metaChanged && !countChanged) return;
+      if (!metaChanged && now - lastCountsNotifyMsRef.current < 180) return;
 
-        const triggerDraw = () => {
-          if (this.rafId !== null) return;
-          this.rafId = window.requestAnimationFrame(() => {
-            this.rafId = null;
-            this.draw();
-          });
-        };
+      lastCountsNotifyMsRef.current = now;
+      lastNotifiedRef.current = { total: totalActive, vis: isVis, filter };
+      propsRef.current.onCountsUpdate?.(totalActive, byLine, dailyTrips);
+    };
 
-        const clickListener = map.addListener('click', (e: google.maps.MapMouseEvent) => {
-          if (!propsRef.current.visible || !e.latLng || !this.lastTopLeft || !engine) return;
-          const projection = this.getProjection();
-          if (!projection) return;
-          const pt = projection.fromLatLngToDivPixel(e.latLng);
-          if (!pt) return;
-          const clickX = pt.x - this.lastTopLeft.x;
-          const clickY = pt.y - this.lastTopLeft.y;
+    const draw = () => {
+      const { visible: isVis, simTimeSec: tSec, selectedTripId: selId, filterLineId: lineFilter } =
+        propsRef.current;
 
-          const boxes = hitBoxesRef.current;
-          for (let i = boxes.length - 1; i >= 0; i--) {
-            const b = boxes[i];
-            if (
-              clickX >= b.cx - b.halfW &&
-              clickX <= b.cx + b.halfW &&
-              clickY >= b.cy - b.halfH &&
-              clickY <= b.cy + b.halfH
-            ) {
-              // Re-evaluate with full callingPoints for inspector card
-              const trip = engine.trips.find((t) => t.id === b.tripId);
-              const variant = trip ? engine.variantById.get(trip.variantId) : null;
-              const line = trip ? engine.lineById.get(trip.lineId) : null;
-              if (trip && variant && line) {
-                const detailed = evaluateTubeTrainAtTime(
-                  trip,
-                  variant,
-                  line,
-                  engine.stationById,
-                  propsRef.current.simTimeSec,
-                  true
-                );
-                propsRef.current.onSelectTrain(detailed ?? b.train);
-              } else {
-                propsRef.current.onSelectTrain(b.train);
-              }
-              return;
-            }
-          }
-        });
-
-        const moveListener = map.addListener('mousemove', (e: google.maps.MapMouseEvent) => {
-          if (!propsRef.current.visible || !e.latLng || !this.lastTopLeft) return;
-          const projection = this.getProjection();
-          if (!projection) return;
-          const pt = projection.fromLatLngToDivPixel(e.latLng);
-          if (!pt) return;
-          const mx = pt.x - this.lastTopLeft.x;
-          const my = pt.y - this.lastTopLeft.y;
-
-          let foundId: string | null = null;
-          for (let i = hitBoxesRef.current.length - 1; i >= 0; i--) {
-            const b = hitBoxesRef.current[i];
-            if (
-              mx >= b.cx - b.halfW &&
-              mx <= b.cx + b.halfW &&
-              my >= b.cy - b.halfH &&
-              my <= b.cy + b.halfH
-            ) {
-              foundId = b.tripId;
-              break;
-            }
-          }
-          if (hoveredTripIdRef.current !== foundId) {
-            hoveredTripIdRef.current = foundId;
-            triggerDraw();
-          }
-        });
-
-        const boundsListener = map.addListener('bounds_changed', triggerDraw);
-        const dragListener = map.addListener('drag', triggerDraw);
-        this.listeners.push(clickListener, moveListener, boundsListener, dragListener);
+      const canvas = canvasRef.current;
+      if (!engine || !isVis || !canvas) {
+        hitBoxesRef.current = [];
+        if (canvas) {
+          const ctx = canvas.getContext('2d');
+          ctx?.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        if (!isVis) {
+          maybeNotifyCounts(0, {}, engine?.schedule.meta.dailyTrips ?? 0, false, lineFilter);
+        }
+        return;
       }
 
-      private maybeNotifyCounts(
-        totalActive: number,
-        byLine: Record<string, number>,
-        dailyTrips: number,
-        isVis: boolean,
-        filter: string
-      ) {
-        const now = performance.now();
-        const prev = lastNotifiedRef.current;
-        const metaChanged = prev.vis !== isVis || prev.filter !== filter;
-        const countChanged = prev.total !== totalActive;
-        if (!metaChanged && !countChanged) return;
-        if (!metaChanged && now - lastCountsNotifyMsRef.current < 180) return;
+      const sized = syncCanvasSize();
+      const bounds = map.getBounds();
+      if (!sized || !bounds) return;
 
-        lastCountsNotifyMsRef.current = now;
-        lastNotifiedRef.current = { total: totalActive, vis: isVis, filter };
-        propsRef.current.onCountsUpdate?.(totalActive, byLine, dailyTrips);
+      const { width, height, dpr } = sized;
+      const neLat = bounds.getNorth();
+      const neLng = bounds.getEast();
+      const swLat = bounds.getSouth();
+      const swLng = bounds.getWest();
+
+      const padLat = Math.max(0.03, (neLat - swLat) * 0.14);
+      const padLng = Math.max(0.04, (neLng - swLng) * 0.14);
+      const vSouth = swLat - padLat;
+      const vNorth = neLat + padLat;
+      const vWest = swLng - padLng;
+      const vEast = neLng + padLng;
+
+      const byLine: Record<string, number> = {};
+      let totalActive = 0;
+      const activeTrains: SimulatedTubeTrainState[] = [];
+      const hovId = hoveredTripIdRef.current;
+
+      for (let i = 0; i < engine.trips.length; i++) {
+        const trip = engine.trips[i];
+        if (tSec < trip.depSec || tSec > trip.arrSec) continue;
+
+        byLine[trip.lineId] = (byLine[trip.lineId] || 0) + 1;
+        if (lineFilter && trip.lineId !== lineFilter) continue;
+        totalActive++;
+
+        const variant = engine.variantById.get(trip.variantId);
+        const line = engine.lineById.get(trip.lineId);
+        if (!variant || !line) continue;
+
+        if (trip.id !== selId && trip.id !== hovId) {
+          const vb = variant.bounds;
+          if (vb[1] < vSouth || vb[0] > vNorth || vb[3] < vWest || vb[2] > vEast) {
+            continue;
+          }
+        }
+
+        const state = evaluateTubeTrainAtTime(
+          trip,
+          variant,
+          line,
+          engine.stationById,
+          tSec,
+          false
+        );
+        if (!state) continue;
+        if (
+          state.tripId !== selId &&
+          state.tripId !== hovId &&
+          (state.lat < vSouth || state.lat > vNorth || state.lng < vWest || state.lng > vEast)
+        ) {
+          continue;
+        }
+        activeTrains.push(state);
       }
 
-      draw() {
-        if (!this.canvas) return;
-        const { visible: isVis, simTimeSec: tSec, selectedTripId: selId, filterLineId: lineFilter } =
-          propsRef.current;
+      maybeNotifyCounts(
+        totalActive,
+        byLine,
+        engine.schedule.meta.dailyTrips,
+        isVis,
+        lineFilter
+      );
 
-        if (!engine || !isVis) {
-          this.canvas.style.display = 'none';
-          hitBoxesRef.current = [];
-          if (!isVis) {
-            this.maybeNotifyCounts(0, {}, engine?.schedule.meta.dailyTrips ?? 0, false, lineFilter);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const zoom = map.getZoom();
+      const scale = zoom < 8.5 ? 0.72 : zoom < 10.5 ? 0.88 : zoom > 12.5 ? 1.15 : 1.0;
+
+      activeTrains.sort((a, b) => {
+        const ra = a.tripId === selId ? 3 : a.tripId === hovId ? 2 : 1;
+        const rb = b.tripId === selId ? 3 : b.tripId === hovId ? 2 : 1;
+        return ra - rb;
+      });
+
+      const newHitBoxes: TubeTrainHitBox[] = [];
+      for (let i = 0; i < activeTrains.length; i++) {
+        const train = activeTrains[i];
+        const pt = map.project([train.lng, train.lat]);
+        const cx = pt.x;
+        const cy = pt.y;
+        if (cx < -36 || cx > width + 36 || cy < -36 || cy > height + 36) continue;
+
+        const isSelected = train.tripId === selId;
+        const isHovered = train.tripId === hovId;
+        const showLabel = zoom >= 9.8 || isSelected || isHovered;
+        const trainScale = scale * (isSelected ? 1.25 : isHovered ? 1.12 : 1.0);
+
+        drawTubeTrainSymbol(
+          ctx,
+          cx,
+          cy,
+          train.bearingDeg,
+          trainScale,
+          train.color,
+          train.textColor,
+          train.shortName,
+          isSelected,
+          isHovered,
+          propsRef.current.showStationFlash && train.isDwelling,
+          showLabel
+        );
+
+        const hitR = showLabel ? Math.max(15, 17 * trainScale) : Math.max(11, 10 * trainScale);
+        newHitBoxes.push({
+          tripId: train.tripId,
+          cx,
+          cy,
+          halfW: hitR,
+          halfH: hitR,
+          train,
+        });
+      }
+
+      hitBoxesRef.current = newHitBoxes;
+    };
+
+    drawRef.current = draw;
+
+    const triggerDraw = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        draw();
+      });
+    };
+
+    const handleClick = (e: MapMouseEvent) => {
+      if (!propsRef.current.visible || !engine) return;
+      const clickX = e.point.x;
+      const clickY = e.point.y;
+
+      const boxes = hitBoxesRef.current;
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const b = boxes[i];
+        if (
+          clickX >= b.cx - b.halfW &&
+          clickX <= b.cx + b.halfW &&
+          clickY >= b.cy - b.halfH &&
+          clickY <= b.cy + b.halfH
+        ) {
+          markMapClickConsumed(e.originalEvent);
+          const trip = engine.trips.find((t) => t.id === b.tripId);
+          const variant = trip ? engine.variantById.get(trip.variantId) : null;
+          const line = trip ? engine.lineById.get(trip.lineId) : null;
+          if (trip && variant && line) {
+            const detailed = evaluateTubeTrainAtTime(
+              trip,
+              variant,
+              line,
+              engine.stationById,
+              propsRef.current.simTimeSec,
+              true
+            );
+            propsRef.current.onSelectTrain(detailed ?? b.train);
+          } else {
+            propsRef.current.onSelectTrain(b.train);
           }
           return;
         }
-
-        const projection = this.getProjection();
-        const bounds = map.getBounds();
-        if (!projection || !bounds) return;
-
-        const ne = bounds.getNorthEast();
-        const sw = bounds.getSouthWest();
-        const neLat = ne.lat();
-        const neLng = ne.lng();
-        const swLat = sw.lat();
-        const swLng = sw.lng();
-
-        const padLat = Math.max(0.03, (neLat - swLat) * 0.14);
-        const padLng = Math.max(0.04, (neLng - swLng) * 0.14);
-        const vSouth = swLat - padLat;
-        const vNorth = neLat + padLat;
-        const vWest = swLng - padLng;
-        const vEast = neLng + padLng;
-
-        const byLine: Record<string, number> = {};
-        let totalActive = 0;
-        const activeTrains: SimulatedTubeTrainState[] = [];
-        const hovId = hoveredTripIdRef.current;
-
-        for (let i = 0; i < engine.trips.length; i++) {
-          const trip = engine.trips[i];
-          if (tSec < trip.depSec || tSec > trip.arrSec) continue;
-
-          byLine[trip.lineId] = (byLine[trip.lineId] || 0) + 1;
-          if (lineFilter && trip.lineId !== lineFilter) continue;
-          totalActive++;
-
-          const variant = engine.variantById.get(trip.variantId);
-          const line = engine.lineById.get(trip.lineId);
-          if (!variant || !line) continue;
-
-          if (trip.id !== selId && trip.id !== hovId) {
-            const vb = variant.bounds;
-            if (vb[1] < vSouth || vb[0] > vNorth || vb[3] < vWest || vb[2] > vEast) {
-              continue;
-            }
-          }
-
-          const state = evaluateTubeTrainAtTime(
-            trip,
-            variant,
-            line,
-            engine.stationById,
-            tSec,
-            false
-          );
-          if (!state) continue;
-          if (
-            state.tripId !== selId &&
-            state.tripId !== hovId &&
-            (state.lat < vSouth || state.lat > vNorth || state.lng < vWest || state.lng > vEast)
-          ) {
-            continue;
-          }
-          activeTrains.push(state);
-        }
-
-        this.maybeNotifyCounts(
-          totalActive,
-          byLine,
-          engine.schedule.meta.dailyTrips,
-          isVis,
-          lineFilter
-        );
-
-        const topLeft = projection.fromLatLngToDivPixel(new google.maps.LatLng(neLat, swLng));
-        const bottomRight = projection.fromLatLngToDivPixel(new google.maps.LatLng(swLat, neLng));
-        if (!topLeft || !bottomRight) return;
-
-        const width = Math.max(1, Math.round(bottomRight.x - topLeft.x));
-        const height = Math.max(1, Math.round(bottomRight.y - topLeft.y));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const maxSide = Math.max(width, height);
-        const renderScale =
-          maxSide * dpr > MAX_CANVAS_CSS_PX * 1.5
-            ? (MAX_CANVAS_CSS_PX * 1.5) / maxSide
-            : dpr;
-
-        this.lastTopLeft = { x: topLeft.x, y: topLeft.y };
-        this.canvas.style.display = 'block';
-        this.canvas.style.left = `${Math.round(topLeft.x)}px`;
-        this.canvas.style.top = `${Math.round(topLeft.y)}px`;
-        this.canvas.style.width = `${width}px`;
-        this.canvas.style.height = `${height}px`;
-
-        const targetW = Math.max(1, Math.round(width * renderScale));
-        const targetH = Math.max(1, Math.round(height * renderScale));
-        if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-          this.canvas.width = targetW;
-          this.canvas.height = targetH;
-        }
-
-        const ctx = this.canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
-        ctx.clearRect(0, 0, width, height);
-
-        const zoom = map.getZoom() ?? 11;
-        const scale = zoom < 9.5 ? 0.72 : zoom < 11.5 ? 0.88 : zoom > 13.5 ? 1.15 : 1.0;
-
-        activeTrains.sort((a, b) => {
-          const ra = a.tripId === selId ? 3 : a.tripId === hovId ? 2 : 1;
-          const rb = b.tripId === selId ? 3 : b.tripId === hovId ? 2 : 1;
-          return ra - rb;
-        });
-
-        const newHitBoxes: TubeTrainHitBox[] = [];
-        for (let i = 0; i < activeTrains.length; i++) {
-          const train = activeTrains[i];
-          const divPt = projection.fromLatLngToDivPixel(
-            new google.maps.LatLng(train.lat, train.lng)
-          );
-          if (!divPt) continue;
-          const cx = divPt.x - topLeft.x;
-          const cy = divPt.y - topLeft.y;
-          if (cx < -36 || cx > width + 36 || cy < -36 || cy > height + 36) continue;
-
-          const isSelected = train.tripId === selId;
-          const isHovered = train.tripId === hovId;
-          const showLabel = zoom >= 10.8 || isSelected || isHovered;
-          const trainScale = scale * (isSelected ? 1.25 : isHovered ? 1.12 : 1.0);
-
-          drawTubeTrainSymbol(
-            ctx,
-            cx,
-            cy,
-            train.bearingDeg,
-            trainScale,
-            train.color,
-            train.textColor,
-            train.shortName,
-            isSelected,
-            isHovered,
-            propsRef.current.showStationFlash && train.isDwelling,
-            showLabel
-          );
-
-          const hitR = showLabel ? Math.max(15, 17 * trainScale) : Math.max(11, 10 * trainScale);
-          newHitBoxes.push({
-            tripId: train.tripId,
-            cx,
-            cy,
-            halfW: hitR,
-            halfH: hitR,
-            train,
-          });
-        }
-
-        hitBoxesRef.current = newHitBoxes;
       }
+    };
 
-      onRemove() {
-        if (this.rafId !== null) {
-          window.cancelAnimationFrame(this.rafId);
-          this.rafId = null;
+    const handleMove = (e: MapMouseEvent) => {
+      if (!propsRef.current.visible) return;
+      const mx = e.point.x;
+      const my = e.point.y;
+
+      let foundId: string | null = null;
+      for (let i = hitBoxesRef.current.length - 1; i >= 0; i--) {
+        const b = hitBoxesRef.current[i];
+        if (
+          mx >= b.cx - b.halfW &&
+          mx <= b.cx + b.halfW &&
+          my >= b.cy - b.halfH &&
+          my <= b.cy + b.halfH
+        ) {
+          foundId = b.tripId;
+          break;
         }
-        for (const l of this.listeners) google.maps.event.removeListener(l);
-        this.listeners = [];
-        if (this.canvas && this.canvas.parentNode) {
-          this.canvas.parentNode.removeChild(this.canvas);
-        }
-        this.canvas = null;
-        selCasingRef.current?.setMap(null);
-        selCasingRef.current = null;
-        selCompletedRef.current?.setMap(null);
-        selCompletedRef.current = null;
-        selRemainingRef.current?.setMap(null);
-        selRemainingRef.current = null;
-        for (const m of selMarkersRef.current) m.setMap(null);
-        selMarkersRef.current = [];
       }
-    }
+      if (hoveredTripIdRef.current !== foundId) {
+        hoveredTripIdRef.current = foundId;
+        map.getCanvas().style.cursor = foundId ? 'pointer' : '';
+        triggerDraw();
+      }
+    };
 
-    const overlay = new TubeSimCanvasOverlay();
-    overlayRef.current = overlay;
-    overlay.setMap(map);
+    map.on('move', triggerDraw);
+    map.on('zoom', triggerDraw);
+    map.on('resize', triggerDraw);
+    map.on('click', handleClick);
+    map.on('mousemove', handleMove);
+    triggerDraw();
 
     return () => {
-      overlay.setMap(null);
-      overlayRef.current = null;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      map.off('move', triggerDraw);
+      map.off('zoom', triggerDraw);
+      map.off('resize', triggerDraw);
+      map.off('click', handleClick);
+      map.off('mousemove', handleMove);
+      drawRef.current = null;
+      hitBoxesRef.current = [];
     };
-  }, [map, mapsLib, engine]);
+  }, [map, engine, canvasRef, syncCanvasSize]);
 
   useEffect(() => {
-    overlayRef.current?.draw();
+    drawRef.current?.();
   }, [visible, simTimeSec, isPlaying, selectedTripId, filterLineId, showStationFlash, engine]);
 
   return null;

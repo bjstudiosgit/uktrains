@@ -11,6 +11,7 @@ import {
   getUkRailOperator,
   type UkRailOperatorMeta,
 } from '../lib/ukRailOperators';
+import { EUROSTAR_CONTINENTAL_CRS_SET } from '../lib/eurostarData';
 
 export interface UkStationCardProps {
   station: UkRailwayStation;
@@ -25,6 +26,7 @@ export const UkStationCard: React.FC<UkStationCardProps> = ({
 }) => {
   const connectedTrack = station.connectedTrack;
   const connectedClassMeta = connectedTrack ? UK_RAIL_LAYER_MAP[connectedTrack.layerClass] : null;
+  const isEurostarContinental = EUROSTAR_CONTINENTAL_CRS_SET.has(station.crs);
   const [servingOperators, setServingOperators] = useState<UkRailOperatorMeta[]>([]);
 
   useEffect(() => {
@@ -54,14 +56,29 @@ export const UkStationCard: React.FC<UkStationCardProps> = ({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-rose-700">
-            <Train className="h-3 w-3 shrink-0 text-rose-600" aria-hidden="true" />
-            <span>Passenger Railway Station · {station.country}</span>
+          <div
+            className={`flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider ${
+              isEurostarContinental ? 'text-[#0B1F4B]' : 'text-rose-700'
+            }`}
+          >
+            <Train
+              className={`h-3 w-3 shrink-0 ${
+                isEurostarContinental ? 'text-amber-500' : 'text-rose-600'
+              }`}
+              aria-hidden="true"
+            />
+            <span>
+              {isEurostarContinental ? 'Eurostar International Hub' : 'Passenger Railway Station'} · {station.country}
+            </span>
           </div>
           <div className="mt-0.5 flex items-center gap-1.5">
             <span
               aria-hidden="true"
-              className="inline-flex h-4 min-w-[2.2rem] items-center justify-center rounded-[3px] bg-rose-700 px-1 font-mono text-[10px] font-bold text-white shadow-xs"
+              className={`inline-flex h-4 min-w-[2.2rem] items-center justify-center rounded-[3px] px-1 font-mono text-[10px] font-bold shadow-xs ${
+                isEurostarContinental
+                  ? 'border border-[#FACC15] bg-[#0B1F4B] text-[#FACC15]'
+                  : 'bg-rose-700 text-white'
+              }`}
             >
               {station.crs}
             </span>
@@ -107,8 +124,13 @@ export const UkStationCard: React.FC<UkStationCardProps> = ({
               >
                 <span
                   aria-hidden="true"
-                  className="inline-flex h-3.5 min-w-[1.4rem] items-center justify-center rounded-[2px] px-0.5 font-mono text-[8.5px] font-bold text-white"
-                  style={{ backgroundColor: op.brandColour }}
+                  className={`inline-flex h-3.5 min-w-[1.4rem] items-center justify-center rounded-[2px] px-0.5 font-mono text-[8.5px] font-bold ${
+                    op.code === 'ES' ? 'border border-[#FACC15]' : 'text-white'
+                  }`}
+                  style={{
+                    backgroundColor: op.brandColour,
+                    color: op.code === 'ES' ? op.secondaryColour : '#ffffff',
+                  }}
                 >
                   {op.code}
                 </span>
@@ -176,12 +198,20 @@ export const UkStationCard: React.FC<UkStationCardProps> = ({
                 <div className="text-[9.5px] text-slate-500">
                   {connectedTrack.distanceMeters.toFixed(1)} m to track ·{' '}
                   <a
-                    href={`https://www.openstreetmap.org/way/${connectedTrack.wayId}`}
+                    href={
+                      isEurostarContinental
+                        ? `https://www.openstreetmap.org/relation/${connectedTrack.wayId}`
+                        : `https://www.openstreetmap.org/way/${connectedTrack.wayId}`
+                    }
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-0.5 text-teal-700 underline hover:text-teal-900"
                   >
-                    <span>OSM Way {connectedTrack.wayId}</span>
+                    <span>
+                      {isEurostarContinental
+                        ? `OSM Relation ${connectedTrack.wayId}`
+                        : `OSM Way ${connectedTrack.wayId}`}
+                    </span>
                     <ExternalLink className="h-2.5 w-2.5" />
                   </a>
                 </div>

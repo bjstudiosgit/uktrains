@@ -1,5 +1,13 @@
 import React, { useEffect } from 'react';
-import { useMap } from '@vis.gl/react-google-maps';
+import type { MapMouseEvent } from 'maplibre-gl';
+import {
+  addLayerInSlot,
+  isMapStyleReady,
+  markMapClickConsumed,
+  safeRemoveLayersAndSources,
+  upsertGeoJsonSource,
+  useMapContext,
+} from '../lib/mapContext';
 import {
   GREATER_MANCHESTER_AIRPORTS,
   type GreaterManchesterAirport,
@@ -14,9 +22,6 @@ export interface AirportPinIconProps {
   className?: string;
 }
 
-/**
- * Distinct aviation indigo/slate badge with crisp aircraft glyph for Greater Manchester airports.
- */
 export const AirportPinIcon: React.FC<AirportPinIconProps> = ({
   size = 'md',
   selected = false,
@@ -56,7 +61,6 @@ export const AirportPinIcon: React.FC<AirportPinIconProps> = ({
           stroke={stroke}
           strokeWidth={selected ? '2.2' : '1.8'}
         />
-        {/* Clean top-down aircraft silhouette */}
         <path
           d="M13 5.5L14.4 10.6L19.6 13.4V15.1L14.4 13.7L14.1 17.6L16.3 19.2V20.5L13 19.5L9.7 20.5V19.2L11.9 17.6L11.6 13.7L6.4 15.1V13.4L11.6 10.6L13 5.5Z"
           fill="#ffffff"
@@ -75,94 +79,108 @@ export interface GreaterManchesterAirportsLayerProps {
   onHoverAirport: (id: GreaterManchesterAirportId | null) => void;
 }
 
-/**
- * Renders Manchester Airport (MAN / EGCC) and City Airport Manchester Barton (EGCB):
- * - Exact UK AIP runway geometry polylines (dark asphalt casing + crisp dashed white centreline)
- * - Clickable aviation markers with IATA/ICAO tags and hover tooltips
- */
+const SRC_ID = 'bj-gm-airports-runways-src';
+const LAYER_IDS = ['bj-gm-airports-runways-base', 'bj-gm-airports-runways-dash'];
+
 export const GreaterManchesterAirportsLayer: React.FC<GreaterManchesterAirportsLayerProps> = ({
   visible,
-  mapZoom,
   selectedAirportId,
   hoveredAirportId,
   onSelectAirport,
   onHoverAirport,
 }) => {
-  const map = useMap();
+  const { map, styleVersion } = useMapContext();
 
   useEffect(() => {
-    if (!map || !visible || typeof google === 'undefined' || !google.maps?.Polyline) {
+    if (!map || styleVersion === 0 || !isMapStyleReady(map) || !visible) {
+      if (map) safeRemoveLayersAndSources(map, LAYER_IDS, [SRC_ID]);
       return;
     }
 
-    const polylines: google.maps.Polyline[] = [];
-    const showDashedCenterline = mapZoom >= 11.5;
-
+    const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
     for (const airport of GREATER_MANCHESTER_AIRPORTS) {
       const isSelected = selectedAirportId === airport.id;
       const isInternational = airport.category === 'International Airport';
-      const baseWeight = isInternational
-        ? mapZoom >= 13
-          ? 7
-          : mapZoom >= 11
-            ? 5
-            : 3.5
-        : mapZoom >= 13.5
-          ? 5
-          : mapZoom >= 11.5
-            ? 3.5
-            : 2.5;
-
       for (const rwy of airport.runways) {
-        const path = rwy.endpoints.map((p) => ({ lat: p.lat, lng: p.lng }));
-
-        // Runway surface casing
-        const runwayLine = new google.maps.Polyline({
-          map,
-          path,
-          clickable: true,
-          zIndex: isSelected ? 42 : 34,
-          strokeColor: isInternational ? '#1e1b4b' : '#115e59',
-          strokeOpacity: isSelected ? 0.95 : 0.82,
-          strokeWeight: baseWeight,
+        features.push({
+          type: 'Feature',
+          properties: {
+            airportId: airport.id,
+            color: isInternational ? '#1e1b4b' : '#115e59',
+            opacity: isSelected ? 0.95 : 0.82,
+            isInternational: isInternational ? 1 : 0,
+          },
+          geometry: {
+            type: 'LineString',
+            coordinates: rwy.endpoints.map((p) => [p.lng, p.lat]),
+          },
         });
-        runwayLine.addListener('click', () => onSelectAirport(airport.id));
-        polylines.push(runwayLine);
-
-        // Crisp white runway centreline markings when zoomed in
-        if (showDashedCenterline) {
-          const dashSymbol: google.maps.Symbol = {
-            path: 'M 0,-1 0,1',
-            strokeOpacity: 0.92,
-            strokeColor: '#ffffff',
-            strokeWeight: Math.max(1.2, baseWeight * 0.28),
-            scale: 2.2,
-          };
-          const centerLine = new google.maps.Polyline({
-            map,
-            path,
-            clickable: false,
-            zIndex: isSelected ? 43 : 35,
-            strokeOpacity: 0,
-            icons: [
-              {
-                icon: dashSymbol,
-                offset: '0',
-                repeat: '12px',
-              },
-            ],
-          });
-          polylines.push(centerLine);
-        }
       }
     }
 
-    return () => {
-      for (const pl of polylines) {
-        pl.setMap(null);
+    upsertGeoJsonSource(map, SRC_ID, { type: 'FeatureCollection', features });
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-gm-airports-runways-base',
+        type: 'line',
+        source: SRC_ID,
+        layout: { 'line-cap': 'butt', 'line-join': 'miter' },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-opacity': ['get', 'opacity'],
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            9,
+            ['case', ['==', ['get', 'isInternational'], 1], 3.5, 2.5],
+            11,
+            ['case', ['==', ['get', 'isInternational'], 1], 5.2, 3.6],
+            13,
+            ['case', ['==', ['get', 'isInternational'], 1], 7.2, 5.2],
+          ],
+        },
+      },
+      'slot-transit-routes'
+    );
+
+    addLayerInSlot(
+      map,
+      {
+        id: 'bj-gm-airports-runways-dash',
+        type: 'line',
+        source: SRC_ID,
+        minzoom: 10.5,
+        paint: {
+          'line-color': '#ffffff',
+          'line-opacity': 0.92,
+          'line-width': 1.4,
+          'line-dasharray': [3, 3],
+        },
+      },
+      'slot-transit-routes'
+    );
+
+    const handleClick = (e: MapMouseEvent) => {
+      if (!map.getLayer('bj-gm-airports-runways-base')) return;
+      const hits = map.queryRenderedFeatures(e.point, {
+        layers: ['bj-gm-airports-runways-base'],
+      });
+      const id = hits[0]?.properties?.airportId;
+      if (id) {
+        markMapClickConsumed(e.originalEvent);
+        onSelectAirport(id as GreaterManchesterAirportId);
       }
     };
-  }, [map, visible, mapZoom, selectedAirportId, onSelectAirport]);
+
+    map.on('click', handleClick);
+    return () => {
+      map.off('click', handleClick);
+      safeRemoveLayersAndSources(map, LAYER_IDS, [SRC_ID]);
+    };
+  }, [map, styleVersion, visible, selectedAirportId, onSelectAirport]);
 
   if (!visible) return null;
 
